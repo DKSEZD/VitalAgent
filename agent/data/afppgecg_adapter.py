@@ -105,11 +105,15 @@ class AFPPGECGSegmentLoader:
 
     def available_patient_ids(self) -> list[str]:
         """Return patient ids with an ECG MAT file under the dataset root."""
-        ids = {
-            path.stem.split("_", 1)[0]
-            for path in self.dataset_root.glob("*_ECG.mat")
-            if path.is_file()
-        }
+        ids: set[str] = set()
+        for path in self.dataset_root.glob("*_ECG.mat"):
+            # Ignore macOS AppleDouble files and other non-patient filenames.
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            patient_id = path.stem.split("_", 1)[0]
+            if not patient_id.isdigit():
+                continue
+            ids.add(self.normalize_patient_id(patient_id))
         return sorted(ids)
 
     def get_patient_segments(self, patient_id: str) -> list[AFPPGECGSegmentInfo]:

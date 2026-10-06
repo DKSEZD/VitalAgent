@@ -109,3 +109,21 @@ def test_afppgecg_adapter_streams_windows_with_downstream_truth_labels(tmp_path:
     assert labels == ["N", "AF", "N"]
     assert windows[1].annotations is not None
     assert windows[1].annotations.rhythm_spans[0].rhythm_type == "AFIB"
+
+
+def test_available_patient_ids_ignores_appledouble_and_non_patient_files(tmp_path: Path) -> None:
+    for name in (
+        "001_ECG.mat",
+        "2_ECG.mat",
+        "._001_ECG.mat",
+        ".hidden_ECG.mat",
+        "patient003_ECG.mat",
+        "notes_ECG.mat",
+        "004_PPG.mat",
+    ):
+        (tmp_path / name).touch()
+
+    assert AFPPGECGSegmentLoader(dataset_root=tmp_path).available_patient_ids() == [
+        "001",
+        "002",
+    ]
