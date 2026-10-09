@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent.evaluation.proactive.logging import WindowLogger
+
 from agent.evaluation.proactive.config import (
     default_afppgecg_dataset_root,
     default_icentia11k_dataset_root,
@@ -478,18 +480,22 @@ def main() -> int:
             if index < args.max_windows
         )
 
-    if args.eval_target == "intervention":
-        artifacts = evaluate_intervention_replay(
-            limited_windows,
-            pipeline,
-            pre_onset_tolerance_windows=args.pre_onset_tolerance_windows,
-        )
-    else:
-        artifacts = evaluate_transition_detection(
-            limited_windows,
-            pipeline,
-            debounce_windows=args.debounce,
-        )
+    output_path = args.output_jsonl or args.output_json
+    log_path = (output_path.with_suffix(".windows.jsonl") if output_path else
+                Path("results/proactive") / f"{args.dataset}_{patient_id}_{first_segment}.windows.jsonl")
+    with WindowLogger(pipeline, args, log_path) as logged_pipeline:
+        if args.eval_target == "intervention":
+            artifacts = evaluate_intervention_replay(
+                limited_windows,
+                logged_pipeline,
+                pre_onset_tolerance_windows=args.pre_onset_tolerance_windows,
+            )
+        else:
+            artifacts = evaluate_transition_detection(
+                limited_windows,
+                logged_pipeline,
+                debounce_windows=args.debounce,
+            )
 
     print(f"Patient: {patient_id}")
     print(f"First segment: {first_segment}")
