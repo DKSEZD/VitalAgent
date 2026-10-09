@@ -80,9 +80,14 @@ class JudgeDecision:
     # How many guideline-section tool calls the LLM made for this decision.
     # Useful for compute-cost analysis and evaluation ablation.
     tool_call_count: int = 0
+    valid: bool = True
+    error_type: str | None = None
+    attempt_count: int = 0
 
     def to_intervention_result(self) -> InterventionResult:
         """Convert to the pipeline's shared result type."""
+        if not self.valid:
+            return InterventionResult()
         return InterventionResult(
             intervene=self.intervene,
             urgency=self.urgency,
@@ -97,6 +102,11 @@ class JudgeDecision:
     @staticmethod
     def no_alert() -> "JudgeDecision":
         return JudgeDecision(intervene=False, urgency=Urgency.NONE)
+
+    @staticmethod
+    def failed(error_type: str) -> "JudgeDecision":
+        """An unavailable verdict, distinct from a valid negative decision."""
+        return JudgeDecision(valid=False, error_type=error_type)
 
 
 # ---------------------------------------------------------------------------
@@ -414,11 +424,29 @@ class ProactiveLLMJudge:
             )
             return JudgeDecision.no_alert()
 
-        try:
-            return self._call_llm(health_state, patient_context or {})
-        except Exception as exc:
-            logger.exception("LLM judge call failed; falling back to no-alert: %s", exc)
-            return JudgeDecision.no_alert()
+        # One bounded retry for transport or response failures. Gate-skipped and
+        # disabled paths above do not retry or incur model calls.
+        usage: dict[str, int] = {}
+        tool_calls = 0
+        for attempt in range(2):
+            try:
+                decision = self._call_llm(health_state, patient_context or {})
+            except Exception as exc:
+                logger.exception("LLM judge call failed; verdict unavailable: %s", exc)
+                decision = JudgeDecision.failed(type(exc).__name__)
+            for key, value in decision.token_usage.items():
+                usage[key] = usage.get(key, 0) + value
+            tool_calls += decision.tool_call_count
+            decision.attempt_count = attempt + 1
+            if decision.valid:
+                decision.token_usage = usage
+                decision.tool_call_count = tool_calls
+                return decision
+            if attempt == 0:
+                logger.warning("LLM judge verdict invalid (%s); retrying once.", decision.error_type)
+        decision.token_usage = usage
+        decision.tool_call_count = tool_calls
+        return decision
 
     # Backwards-compatible name used by pipeline code that reads
     # `judge._enabled` directly. Kept for compatibility; prefer the
@@ -691,12 +719,14 @@ def _parse_judge_response(
         parsed = json.loads(json_text)
     except (ValueError, json.JSONDecodeError) as exc:
         logger.warning("LLM judge returned unparseable output: %s | raw: %s", exc, raw[:300])
-        return JudgeDecision.no_alert()
+        return JudgeDecision(valid=False, error_type="invalid_json", token_usage=token_usage, tool_call_count=tool_call_count)
 
     try:
-        intervene = bool(parsed.get("intervene", False))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("intervene"), bool):
+            raise ValueError("intervene must be an explicit JSON boolean")
+        intervene = parsed["intervene"]
         urgency_raw = str(parsed.get("urgency", "none")).lower().strip()
-        urgency = Urgency(urgency_raw) if urgency_raw in {u.value for u in Urgency} else Urgency.NONE
+        urgency = Urgency(urgency_raw)
         reason = str(parsed.get("reason", ""))[:500]
         advice = str(parsed.get("advice", ""))[:1000]
 
@@ -723,7 +753,7 @@ def _parse_judge_response(
                 cited_sections.append(CitedSection(guideline_id=gid, section_id=sid))
     except Exception:
         logger.exception("Failed to normalise LLM judge fields; raw=%s", raw[:300])
-        return JudgeDecision.no_alert()
+        return JudgeDecision(valid=False, error_type="invalid_fields", token_usage=token_usage, tool_call_count=tool_call_count)
 
     # Safety: if the model says intervene=False, ensure urgency is NONE.
     if not intervene:

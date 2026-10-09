@@ -49,7 +49,8 @@ Design goals:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Callable
 
@@ -61,6 +62,9 @@ logger = logging.getLogger(__name__)
 # cannot silently persist for many minutes without LLM re-evaluation,
 # long enough to amortise LLM cost across repeated windows.
 _JUDGE_FORCE_REFRESH_WINDOWS = 20
+# Cache freshness boundary used by the existing judge guideline context;
+# this does not add an AF detector or deterministic alert rule.
+_JUDGE_AF_CONFIRMATION_SECONDS = 30.0
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +118,7 @@ class InterventionDecisionOutcome:
     rule_result: InterventionResult
     judge_decision: Any
     judge_cached: bool = False
+    judge_invoked: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -660,6 +665,9 @@ class InterventionDecision:
         self._judge_cache: Any = None
         self._last_judge_signature: tuple | None = None
         self._windows_since_judge_call: int = 0
+        self._judge_invoked = True
+        self._failure_cooldown_windows = 0
+        self._last_judge_failure: Any = None
 
         logger.info(
             "InterventionDecision initialised: modality=%s, rules=%d, llm_judge=%s.",
@@ -689,6 +697,7 @@ class InterventionDecision:
             rule_result=rule_result,
             judge_decision=judge_decision,
             judge_cached=judge_cached,
+            judge_invoked=self._judge_invoked,
         )
 
     def get_rule(self, rule_id: str) -> ClinicalRule | None:
@@ -712,15 +721,20 @@ class InterventionDecision:
         rule_result: InterventionResult,
     ) -> tuple[Any, bool]:
         """
-        Invoke the LLM judge, reusing the previous decision if the rule
-        layer's outcome has not changed.
+        Reuse only a valid verdict for the same rule and physiological state.
+        Failed verdicts remain unavailable during a bounded provider cooldown.
         """
+        self._judge_invoked = True
+        cooling_down = self._failure_cooldown_windows > 0
+        if cooling_down:
+            self._failure_cooldown_windows -= 1
         if not self.llm_judge.enabled:
             # Stub mode is effectively free (coarse gating plus no-alert),
             # so caching would only obscure what happened in each window.
             return self.llm_judge.evaluate(state), False
 
-        sig = _rule_outcome_signature(rule_result)
+        evidence = _judge_input_signature(state)
+        sig = (_rule_outcome_signature(rule_result), evidence)
         force_refresh = (
             self._last_judge_signature is not None
             and self._windows_since_judge_call >= _JUDGE_FORCE_REFRESH_WINDOWS
@@ -731,6 +745,7 @@ class InterventionDecision:
             and not force_refresh
         )
         if cache_hit:
+            self._judge_invoked = False
             self._windows_since_judge_call += 1
             logger.debug(
                 "Judge cache hit (signature=%s, windows_since=%d)",
@@ -738,6 +753,10 @@ class InterventionDecision:
                 self._windows_since_judge_call,
             )
             return self._judge_cache, True
+
+        if cooling_down and evidence[-1]:
+            self._judge_invoked = False
+            return replace(self._last_judge_failure, attempt_count=0, token_usage={}, tool_call_count=0), False
 
         if force_refresh:
             logger.debug(
@@ -747,6 +766,19 @@ class InterventionDecision:
             )
 
         decision = self.llm_judge.evaluate(state)
+        if not decision.valid:
+            # Do not keep either an old positive or an invalid negative as a
+            # valid current verdict. Reuse the existing refresh budget for
+            # outage backoff after the judge's two failed attempts.
+            self._judge_cache = None
+            self._last_judge_signature = None
+            self._windows_since_judge_call = 0
+            self._last_judge_failure = decision
+            self._failure_cooldown_windows = _JUDGE_FORCE_REFRESH_WINDOWS
+            return decision, False
+        if evidence[-1]:
+            self._failure_cooldown_windows = 0
+            self._last_judge_failure = None
         self._judge_cache = decision
         self._last_judge_signature = sig
         self._windows_since_judge_call = 0
@@ -792,6 +824,32 @@ def _rule_outcome_signature(rule_result: InterventionResult) -> tuple:
     return (
         frozenset(rule_result.triggered_rules or []),
         rule_result.urgency,
+    )
+
+
+def _judge_input_signature(state: dict[str, Any]) -> tuple:
+    """Discrete changes invalidate cache; numeric jitter does not."""
+    from agent.proactive.llm_judge import (
+        _GATE_HR_LOW_BPM, _GATE_HR_HIGH_BPM, should_invoke_judge,
+    )
+
+    short = state.get("short") or {}
+    hr = short.get("hr_bpm")
+    if hr is None or not math.isfinite(hr):
+        hr_band = "unknown"
+    elif hr < _GATE_HR_LOW_BPM:
+        hr_band = "low"
+    elif hr <= _GATE_HR_HIGH_BPM:
+        hr_band = "normal"
+    else:
+        hr_band = "high"
+    duration = short.get("af_episode_duration_s")
+    af_confirmed = None if duration is None else duration >= _JUDGE_AF_CONFIRMATION_SECONDS
+    ratio = short.get("tachycardia_ratio_5min")
+    return (
+        short.get("rhythm_class"), short.get("rhythm_regular"), hr_band,
+        af_confirmed, ratio is not None and ratio >= 0.5,
+        should_invoke_judge(state),
     )
 
 

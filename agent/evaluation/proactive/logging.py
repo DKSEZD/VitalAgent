@@ -86,6 +86,7 @@ class WindowLogger:
         result = self._pipeline.process_window(window)
         state = self._pipeline.tracker.get_current_state()
         cached = result.get("judge_layer_cached")
+        invoked = result.get("judge_invoked", not cached if isinstance(cached, bool) else None)
         gate_eligible = should_invoke_judge(state)
         self._write({
             "record_type": "window", **result,
@@ -96,9 +97,9 @@ class WindowLogger:
             "raw_truth_labels": [str(s.rhythm_type) for s in (window.annotations.rhythm_spans if window.annotations else [])],
             "short_state": dict(state.get("short") or {}),
             "gate_eligible": gate_eligible,
-            "gate_evaluated": not cached if isinstance(cached, bool) else None,
-            "llm_path_entered": bool(self._enabled and not cached and gate_eligible)
-                                if isinstance(cached, bool) and isinstance(self._enabled, bool) else None,
+            "gate_evaluated": invoked,
+            "llm_path_entered": bool(self._enabled and invoked and gate_eligible)
+                                if isinstance(invoked, bool) and isinstance(self._enabled, bool) else None,
             "warnings": list(self._warnings.messages),
         })
         self._count += 1

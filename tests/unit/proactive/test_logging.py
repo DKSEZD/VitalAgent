@@ -131,3 +131,23 @@ def test_numpy_signal_quality_is_logged_without_changing_original_result(tmp_pat
     assert row["vitals"]["signal_quality_score"] == 0.5
     assert isinstance(result["vitals"]["signal_quality_score"], np.float32)
     assert json.loads(path.read_text().splitlines()[-1])["record_type"] == "run_complete"
+
+
+def test_failure_backoff_is_not_logged_as_a_new_llm_path(tmp_path):
+    pipeline = _Pipeline()
+    original = pipeline.process_window
+    def backed_off(window):
+        result = original(window)
+        result.update(judge_invoked=False, judge_layer_cached=False,
+                      judge_layer={"intervene": False, "valid": False,
+                                   "error_type": "TimeoutError", "attempt_count": 0})
+        return result
+    pipeline.process_window = backed_off
+    path = tmp_path / "windows.jsonl"
+    with WindowLogger(pipeline, _build_parser().parse_args([]), path) as logged:
+        logged.process_window(_windows()[1])
+    row = json.loads(path.read_text().splitlines()[1])
+    assert row["gate_eligible"] is True
+    assert row["gate_evaluated"] is False
+    assert row["llm_path_entered"] is False
+    assert row["judge_layer"]["valid"] is False

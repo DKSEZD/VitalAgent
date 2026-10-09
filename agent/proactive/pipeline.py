@@ -174,6 +174,7 @@ class ProactivePipeline:
             "rule_layer": _result_to_dict(decision_outcome.rule_result),
             "judge_layer": _judge_to_dict(decision_outcome.judge_decision),
             "judge_layer_cached": decision_outcome.judge_cached,
+            "judge_invoked": decision_outcome.judge_invoked,
         }
 
     # Keep backward compat with skeleton's method name
@@ -301,6 +302,9 @@ def _judge_to_dict(decision: JudgeDecision) -> dict[str, Any]:
         "urgency": decision.urgency.value,
         "reason": decision.reason,
         "advice": decision.advice,
+        "valid": decision.valid,
+        "error_type": decision.error_type,
+        "attempt_count": decision.attempt_count,
         "cited_sections": [
             {"guideline_id": c.guideline_id, "section_id": c.section_id}
             for c in decision.cited_sections
