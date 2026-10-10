@@ -5,7 +5,8 @@ from typing import Iterable
 import numpy as np
 
 from agent.data.streaming import ECGWindow
-from agent.proactive.intervention_decision import InterventionResult, Urgency
+from agent.proactive.intervention_decision import InterventionResult, Urgency, InterventionDecisionOutcome
+from agent.proactive.llm_judge import CitedSection, JudgeDecision
 from agent.proactive.pipeline import ProactivePipeline
 
 
@@ -190,6 +191,95 @@ def test_process_window_reemits_on_urgency_escalation() -> None:
     assert first["intervene"] is True
     assert second["intervene"] is True
     assert second["urgency"] == "critical"
+
+
+def _typed_alert(events, urgency=Urgency.MEDIUM, citations=None):
+    return InterventionResult(True, urgency, "test", citations or [], events)
+
+
+def test_same_af_event_ignores_citations_and_keeps_notification_id():
+    pipeline = ProactivePipeline()
+    first = _typed_alert({"af": Urgency.MEDIUM}, citations=["llm:af-2023.definition"])
+    second = _typed_alert({"af": Urgency.MEDIUM}, citations=["llm:af-2023.rate-control-targets"])
+    assert pipeline._should_emit_intervention(first)
+    event_id = pipeline._open_alert_events["af"].event_id
+    assert not pipeline._should_emit_intervention(second)
+    assert pipeline._open_alert_events["af"].event_id == event_id
+    assert pipeline._emission_reason == "same_event_suppressed"
+
+
+def test_downgrade_and_return_to_notified_peak_do_not_renotify():
+    pipeline = ProactivePipeline()
+    emitted = [pipeline._should_emit_intervention(_typed_alert({"af": u}, u))
+               for u in [Urgency.MEDIUM, Urgency.LOW, Urgency.MEDIUM, Urgency.HIGH]]
+    assert emitted == [True, False, False, True]
+    assert pipeline._open_alert_events["af"].event_id == 1
+
+
+def test_extreme_and_sustained_tachycardia_share_notification_identity():
+    pipeline = ProactivePipeline()
+    assert pipeline._should_emit_intervention(InterventionResult(True, Urgency.CRITICAL, "extreme", ["extreme_tachycardia"]))
+    assert not pipeline._should_emit_intervention(InterventionResult(True, Urgency.MEDIUM, "sustained", ["sustained_tachycardia"]))
+    assert set(pipeline._open_alert_events) == {"tachycardia"}
+
+
+def test_new_type_and_type_specific_escalation_are_not_masked_by_other_event():
+    pipeline = ProactivePipeline()
+    assert pipeline._should_emit_intervention(_typed_alert({"tachycardia": Urgency.CRITICAL}, Urgency.CRITICAL))
+    tachy_id = pipeline._open_alert_events["tachycardia"].event_id
+    assert pipeline._should_emit_intervention(_typed_alert({"tachycardia": Urgency.CRITICAL, "af": Urgency.LOW}, Urgency.CRITICAL))
+    assert pipeline._notified_event_types == ["af"]
+    af_id = pipeline._open_alert_events["af"].event_id
+    assert pipeline._open_alert_events["tachycardia"].event_id == tachy_id
+    # Global urgency decreases, but AF itself genuinely escalates from low to medium.
+    assert pipeline._should_emit_intervention(_typed_alert({"af": Urgency.MEDIUM}))
+    assert pipeline._notified_event_types == ["af"]
+    assert pipeline._open_alert_events["af"].event_id == af_id
+
+
+def test_af_can_recur_while_tachycardia_stays_active():
+    pipeline = ProactivePipeline()
+    both = _typed_alert({"tachycardia": Urgency.MEDIUM, "af": Urgency.LOW})
+    assert pipeline._should_emit_intervention(both)
+    first_af = pipeline._open_alert_events["af"].event_id
+    assert not pipeline._should_emit_intervention(_typed_alert({"tachycardia": Urgency.MEDIUM}))
+    assert pipeline._should_emit_intervention(both)
+    assert pipeline._notified_event_types == ["af"]
+    assert pipeline._open_alert_events["af"].event_id != first_af
+
+
+def test_judge_failure_preserves_identity_but_valid_recovery_closes_it():
+    pipeline = ProactivePipeline()
+    af = _typed_alert({"af": Urgency.MEDIUM})
+    assert pipeline._should_emit_intervention(af)
+    event_id = pipeline._open_alert_events["af"].event_id
+    assert not pipeline._should_emit_intervention(InterventionResult(), judgement_valid=False)
+    assert pipeline._emission_reason == "judge_unavailable"
+    assert not pipeline._should_emit_intervention(af)
+    assert pipeline._open_alert_events["af"].event_id == event_id
+    assert not pipeline._should_emit_intervention(InterventionResult())
+    assert pipeline._open_alert_events == {}
+    assert pipeline._should_emit_intervention(af)
+    assert pipeline._open_alert_events["af"].event_id != event_id
+
+
+def test_process_window_records_notification_types_ids_and_suppression(monkeypatch):
+    pipeline = ProactivePipeline()
+    _install_vitals_stub(pipeline)
+    outcomes = []
+    for section in ["definition", "rate-control-targets"]:
+        judge = JudgeDecision(intervene=True, urgency=Urgency.MEDIUM, event_types=["af"],
+                              cited_sections=[CitedSection("af-2023", section)])
+        outcomes.append(InterventionDecisionOutcome(judge.to_intervention_result(), InterventionResult(), judge))
+    sequence = iter(outcomes)
+    monkeypatch.setattr(pipeline.decision, "evaluate", lambda state: next(sequence))
+    first = pipeline.process_window(_make_window(0))
+    second = pipeline.process_window(_make_window(1))
+    assert first["intervene"] and not second["intervene"]
+    assert first["alert_event_ids"] == second["alert_event_ids"] == {"af": 1}
+    assert first["notified_event_types"] == ["af"] and second["notified_event_types"] == []
+    assert first["triggered_rules"] != second["triggered_rules"]
+    assert second["emission_reason"] == "same_event_suppressed"
 
 
 def test_run_on_windows_appends_hourly_and_final_snapshots() -> None:

@@ -392,6 +392,21 @@ def test_backoff_does_not_repeat_previous_failed_request_usage(monkeypatch):
     assert blocked.token_usage == {} and blocked.tool_call_count == 0
 
 
+def test_parser_separates_notification_types_from_guideline_citations():
+    raw = '{"intervene": true, "urgency": "medium", "event_types": ["AF", "af"], "cited_sections": [{"guideline_id": "svt-2015", "section_id": "tachycardia-definition"}]}'
+    decision = _parse_judge_response(raw=raw, token_usage={}, tool_call_count=0)
+    assert decision.valid and decision.event_types == ["af"]
+    assert decision.to_intervention_result().event_urgencies == {"af": Urgency.MEDIUM}
+
+
+@pytest.mark.parametrize("events", [None, [], "af", ["sleep"], ["llm:af-2023.definition"]])
+def test_positive_response_requires_explicit_valid_notification_types(events):
+    import json
+    raw = json.dumps({"intervene": True, "urgency": "medium", "event_types": events})
+    decision = _parse_judge_response(raw=raw, token_usage={}, tool_call_count=0)
+    assert not decision.valid and decision.error_type == "invalid_fields"
+
+
 def test_live_mode_reinvokes_when_triggered_rules_change() -> None:
     pipeline = ProactivePipeline()
     _install_vitals(pipeline, hr_bpm=95.0)

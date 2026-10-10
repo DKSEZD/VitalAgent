@@ -40,6 +40,8 @@ from agent.proactive.intervention_decision import (
     InterventionResult,
     Modality,
     Urgency,
+    _notification_events,
+    _urgency_rank,
 )
 from agent.proactive.llm_judge import JudgeDecision, ProactiveLLMJudge
 from agent.proactive.tracker import HealthStateTracker
@@ -53,10 +55,10 @@ logger = logging.getLogger(__name__)
 _TREND_SNAPSHOT_INTERVAL_WINDOWS = 360
 
 
-@dataclass(frozen=True)
-class _ActiveAlertState:
-    triggered_rules: frozenset[str]
-    urgency: Urgency
+@dataclass
+class _AlertEvent:
+    event_id: int
+    highest_notified_urgency: Urgency
 
 
 class ProactivePipeline:
@@ -86,9 +88,10 @@ class ProactivePipeline:
         self.enable_embedding = enable_embedding
         self.embedding_dim = embedding_dim
 
-        # Alert-emit dedup (pre-existing).
-        self._last_active_alert: _ActiveAlertState | None = None
-        self._last_emitted_alert: _ActiveAlertState | None = None
+        self._open_alert_events: dict[str, _AlertEvent] = {}
+        self._next_alert_event_id = 0
+        self._notified_event_types: list[str] = []
+        self._emission_reason = "condition_inactive"
 
         logger.info(
             "ProactivePipeline initialised (modality=%s, sampling_rate=%d, "
@@ -148,7 +151,9 @@ class ProactivePipeline:
         merged = decision_outcome.final_result
 
         condition_active = merged.intervene
-        emit_intervention = self._should_emit_intervention(merged)
+        emit_intervention = self._should_emit_intervention(
+            merged, judgement_valid=decision_outcome.judge_decision.valid,
+        )
 
         # 6. Bookkeeping: count distinct emitted events for any future
         #    long-window rules.
@@ -175,6 +180,10 @@ class ProactivePipeline:
             "judge_layer": _judge_to_dict(decision_outcome.judge_decision),
             "judge_layer_cached": decision_outcome.judge_cached,
             "judge_invoked": decision_outcome.judge_invoked,
+            "event_urgencies": {name: urgency.value for name, urgency in _notification_events(merged).items()},
+            "alert_event_ids": {name: event.event_id for name, event in self._open_alert_events.items()},
+            "notified_event_types": list(self._notified_event_types),
+            "emission_reason": self._emission_reason,
         }
 
     # Keep backward compat with skeleton's method name
@@ -241,42 +250,34 @@ class ProactivePipeline:
     # Alert-emit deduplication (unchanged behaviour from previous version)
     # ------------------------------------------------------------------
 
-    def _should_emit_intervention(self, result: InterventionResult) -> bool:
+    def _should_emit_intervention(self, result: InterventionResult, *, judgement_valid: bool = True) -> bool:
         """
-        Emit an intervention only when the alert state changes.
-
-        An alert state is a (triggered_rules, urgency) tuple. When the
-        condition deactivates we reset; when it re-activates at equal or
-        higher urgency we emit again. Repeating the identical alert is
-        suppressed to avoid alert fatigue.
+        Notify on a new event type or escalation beyond its notified peak.
+        A valid judgement can close absent types; unavailable is not recovery.
         """
-        if not result.intervene:
-            if self._last_active_alert is not None:
-                logger.debug("Condition resolved; resetting active-alert state.")
-            self._last_active_alert = None
-            self._last_emitted_alert = None
-            return False
-
-        current = _ActiveAlertState(
-            triggered_rules=frozenset(result.triggered_rules or []),
-            urgency=result.urgency,
+        events = _notification_events(result)
+        self._notified_event_types = []
+        if judgement_valid:
+            for name in set(self._open_alert_events) - set(events):
+                del self._open_alert_events[name]
+        reasons = set()
+        for name, urgency in sorted(events.items()):
+            previous = self._open_alert_events.get(name)
+            if previous is None:
+                self._next_alert_event_id += 1
+                self._open_alert_events[name] = _AlertEvent(self._next_alert_event_id, urgency)
+                self._notified_event_types.append(name)
+                reasons.add("new_event")
+            elif _urgency_rank(urgency) > _urgency_rank(previous.highest_notified_urgency):
+                previous.highest_notified_urgency = urgency
+                self._notified_event_types.append(name)
+                reasons.add("escalation")
+        self._emission_reason = (
+            "|".join(sorted(reasons)) if reasons else
+            "same_event_suppressed" if events else
+            "condition_inactive" if judgement_valid else "judge_unavailable"
         )
-
-        # First time active in this episode, always emit.
-        if self._last_active_alert is None:
-            self._last_active_alert = current
-            self._last_emitted_alert = current
-            return True
-
-        # Unchanged alert, suppress.
-        if current == self._last_emitted_alert:
-            self._last_active_alert = current
-            return False
-
-        # Changed rule set or escalated urgency, re-emit.
-        self._last_active_alert = current
-        self._last_emitted_alert = current
-        return True
+        return bool(self._notified_event_types)
 
     # ------------------------------------------------------------------
     # Embedding stub
@@ -293,6 +294,7 @@ def _result_to_dict(result: InterventionResult) -> dict[str, Any]:
         "urgency": result.urgency.value,
         "reason": result.reason,
         "triggered_rules": result.triggered_rules or [],
+        "event_urgencies": {name: urgency.value for name, urgency in _notification_events(result).items()},
     }
 
 
@@ -305,6 +307,7 @@ def _judge_to_dict(decision: JudgeDecision) -> dict[str, Any]:
         "valid": decision.valid,
         "error_type": decision.error_type,
         "attempt_count": decision.attempt_count,
+        "event_types": list(decision.event_types),
         "cited_sections": [
             {"guideline_id": c.guideline_id, "section_id": c.section_id}
             for c in decision.cited_sections

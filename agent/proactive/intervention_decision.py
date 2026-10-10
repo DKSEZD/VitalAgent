@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable
 
@@ -108,6 +108,16 @@ class InterventionResult:
     urgency: Urgency = Urgency.NONE
     reason: str = ""
     triggered_rules: list[str] | None = None
+    event_urgencies: dict[str, Urgency] = field(default_factory=dict)
+
+
+ALERT_EVENT_TYPES = frozenset({"af", "bradycardia", "tachycardia", "irregular_rhythm", "other"})
+_RULE_EVENT_TYPES = {
+    "extreme_bradycardia": "bradycardia",
+    "extreme_tachycardia": "tachycardia",
+    "sustained_tachycardia": "tachycardia",
+    "long_af_episode": "af",
+}
 
 
 @dataclass
@@ -555,6 +565,7 @@ class RuleBasedJudge:
         triggered_rule_ids: list[str] = []
         reasons: list[str] = []
         highest = Urgency.NONE
+        event_urgencies: dict[str, Urgency] = {}
 
         for rule in self.rules:
             try:
@@ -566,6 +577,9 @@ class RuleBasedJudge:
                 continue
             triggered_rule_ids.append(rule.rule_id)
             reasons.append(reason)
+            event_type = _RULE_EVENT_TYPES.get(rule.rule_id, f"rule:{rule.rule_id}")
+            if _urgency_rank(rule.urgency) > _urgency_rank(event_urgencies.get(event_type, Urgency.NONE)):
+                event_urgencies[event_type] = rule.urgency
             if _urgency_rank(rule.urgency) > _urgency_rank(highest):
                 highest = rule.urgency
 
@@ -577,6 +591,7 @@ class RuleBasedJudge:
             urgency=highest,
             reason=" ".join(reasons),
             triggered_rules=triggered_rule_ids,
+            event_urgencies=event_urgencies,
         )
 
     def get_rule(self, rule_id: str) -> ClinicalRule | None:
@@ -812,12 +827,30 @@ def _merge_results(
                 triggered.append(name)
 
     reason_parts = [r for r in (rule_result.reason, judge_result.reason) if r]
+    event_urgencies: dict[str, Urgency] = {}
+    for layer in (rule_result, judge_result):
+        for event_type, urgency in _notification_events(layer).items():
+            if event_type not in event_urgencies or _urgency_rank(urgency) > _urgency_rank(event_urgencies[event_type]):
+                event_urgencies[event_type] = urgency
     return InterventionResult(
         intervene=True,
         urgency=merged_urgency,
         reason=" ".join(reason_parts),
         triggered_rules=triggered,
+        event_urgencies=event_urgencies,
     )
+
+
+def _notification_events(result: InterventionResult) -> dict[str, Urgency]:
+    """Stable notification causes. Guideline citations never define identity."""
+    if not result.intervene:
+        return {}
+    if result.event_urgencies:
+        return dict(result.event_urgencies)
+    # Compatibility for custom rule results and older programmatic callers.
+    events = {_RULE_EVENT_TYPES.get(rule, f"rule:{rule}"): result.urgency
+              for rule in (result.triggered_rules or []) if not rule.startswith("llm:")}
+    return events or {"other": result.urgency}
 
 
 def _rule_outcome_signature(rule_result: InterventionResult) -> tuple:

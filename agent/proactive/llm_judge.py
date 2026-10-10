@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent.proactive.intervention_decision import (
+    ALERT_EVENT_TYPES,
     InterventionResult,
     Modality,
     Urgency,
@@ -83,6 +84,7 @@ class JudgeDecision:
     valid: bool = True
     error_type: str | None = None
     attempt_count: int = 0
+    event_types: list[str] = field(default_factory=list)
 
     def to_intervention_result(self) -> InterventionResult:
         """Convert to the pipeline's shared result type."""
@@ -97,6 +99,7 @@ class JudgeDecision:
                 if self.cited_sections
                 else None
             ),
+            event_urgencies={event_type: self.urgency for event_type in (self.event_types or ["other"])} if self.intervene else {},
         )
 
     @staticmethod
@@ -229,6 +232,7 @@ outside the JSON) of this shape:
 {{
   "intervene": true | false,
   "urgency": "none" | "low" | "medium" | "high" | "critical",
+  "event_types": ["af"],
   "reason": "one-sentence clinical justification",
   "advice": "short plain-language guidance for the user",
   "cited_sections": [
@@ -240,6 +244,11 @@ Rules for each field:
 
 - `intervene`: true only if the state warrants user-facing alerting.
   When false, the other fields should be empty strings or empty lists.
+- `event_types`: list all distinct notification-worthy conditions. When
+  intervening, include at least one of "af", "bradycardia", "tachycardia",
+  "irregular_rhythm", or "other"; otherwise return []. Use "af" for an
+  AF-related alert, not a definitive diagnosis.
+  These stable causes are independent of which guideline sections you cite.
 - `urgency`: pick the lowest tier consistent with the guidance. "low"
   is informational, "medium" is "consider seeing a clinician soon",
   "high" is "see a clinician promptly", "critical" is
@@ -727,6 +736,12 @@ def _parse_judge_response(
         intervene = parsed["intervene"]
         urgency_raw = str(parsed.get("urgency", "none")).lower().strip()
         urgency = Urgency(urgency_raw)
+        event_types = parsed.get("event_types", []) if intervene else []
+        if intervene and (not isinstance(event_types, list) or not event_types):
+            raise ValueError("positive verdict must specify event_types")
+        if any(not isinstance(item, str) or item.strip().lower() not in ALERT_EVENT_TYPES for item in event_types):
+            raise ValueError("unknown notification event type")
+        event_types = list(dict.fromkeys(item.strip().lower() for item in event_types))
         reason = str(parsed.get("reason", ""))[:500]
         advice = str(parsed.get("advice", ""))[:1000]
 
@@ -767,4 +782,5 @@ def _parse_judge_response(
         cited_sections=cited_sections,
         token_usage=token_usage,
         tool_call_count=tool_call_count,
+        event_types=event_types,
     )

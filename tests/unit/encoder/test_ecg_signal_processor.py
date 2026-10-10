@@ -132,3 +132,65 @@ def test_extract_vitals_accepts_window_sampling_rate_contract() -> None:
 
     assert vitals.hr_bpm is not None
     assert vitals.rr_intervals_ms
+
+
+@pytest.mark.parametrize("fs, heart_rate", [(250, 35), (250, 70), (500, 120)])
+def test_peak_detection_normalizes_ecg_polarity_without_suppressing_bradycardia(
+    fs: int, heart_rate: int,
+) -> None:
+    signal = nk.ecg_simulate(
+        duration=20, sampling_rate=fs, heart_rate=heart_rate,
+        heart_rate_std=0, noise=0, random_state=42,
+    )
+    original = signal.copy()
+    processor = ECGSignalProcessor()
+    positive_peaks = processor.detect_r_peaks(signal, fs=fs)
+    negative_peaks = processor.detect_r_peaks(-signal, fs=fs)
+
+    np.testing.assert_array_equal(positive_peaks, negative_peaks)
+    assert 60.0 * fs / np.mean(np.diff(negative_peaks)) == pytest.approx(heart_rate, abs=2)
+    np.testing.assert_array_equal(signal, original)
+
+
+def test_polarity_correction_reaches_shared_and_fallback_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    signal = -nk.ecg_simulate(
+        duration=10, sampling_rate=250, noise=0, random_state=42,
+    )
+    expected, was_inverted = nk.ecg_invert(signal, sampling_rate=250)
+    assert was_inverted
+    seen = []
+    processor = ECGSignalProcessor()
+
+    def shared(x, fs):
+        seen.append(x.copy())
+        return None, None
+
+    def fallback(x, fs):
+        seen.append(x.copy())
+        return np.array([100, 300, 500])
+
+    monkeypatch.setattr(processor, "_process_ecg_shared", shared)
+    monkeypatch.setattr(processor, "_fallback_r_peaks", fallback)
+    processor.detect_r_peaks(signal, fs=250)
+
+    assert len(seen) == 2
+    for x in seen:
+        np.testing.assert_array_equal(x, expected)
+
+
+@pytest.mark.parametrize("quality", [np.nan, np.array([np.nan, np.nan]), np.array([])])
+def test_undefined_quality_does_not_become_perfect_quality(
+    monkeypatch: pytest.MonkeyPatch, quality,
+) -> None:
+    monkeypatch.setattr(nk, "ecg_quality", lambda *_args, **_kwargs: quality)
+    processor = ECGSignalProcessor()
+
+    assert processor.assess_signal_quality(np.zeros(2500), fs=250) == 0.0
+
+
+def test_flat_signal_fallback_quality_is_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args, **kwargs):
+        raise ValueError("quality unavailable")
+
+    monkeypatch.setattr(nk, "ecg_quality", fail)
+    assert ECGSignalProcessor().assess_signal_quality(np.ones(2500), fs=250) == 0.0

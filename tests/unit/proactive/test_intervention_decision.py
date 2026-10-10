@@ -19,6 +19,24 @@ from agent.proactive.intervention_decision import (
 from agent.proactive.llm_judge import CitedSection, JudgeDecision
 
 
+def test_notification_types_preserve_each_source_urgency():
+    from agent.proactive.intervention_decision import _merge_results
+    state = _make_state(hr_bpm=25, tachycardia_ratio_5min=0.9, tachycardia_sample_count=30)
+    rule = RuleBasedJudge().evaluate(state)
+    assert rule.event_urgencies == {"bradycardia": Urgency.CRITICAL, "tachycardia": Urgency.MEDIUM}
+    judge = JudgeDecision(intervene=True, urgency=Urgency.LOW, event_types=["af"]).to_intervention_result()
+    merged = _merge_results(rule, judge)
+    assert merged.urgency is Urgency.CRITICAL
+    assert merged.event_urgencies == {"bradycardia": Urgency.CRITICAL, "tachycardia": Urgency.MEDIUM, "af": Urgency.LOW}
+
+
+def test_negative_judge_citations_do_not_introduce_notification_type():
+    from agent.proactive.intervention_decision import _merge_results
+    rule = RuleBasedJudge().evaluate(_make_state(hr_bpm=25))
+    judge = JudgeDecision(cited_sections=[CitedSection("af-2023", "definition")]).to_intervention_result()
+    assert _merge_results(rule, judge).event_urgencies == {"bradycardia": Urgency.CRITICAL}
+
+
 def _make_state(
     *,
     window_duration_s: float = 10.0,

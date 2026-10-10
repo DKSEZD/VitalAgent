@@ -216,11 +216,25 @@ class ECGSignalProcessor:
         sampling_rate: int,
     ) -> tuple[np.ndarray | None, object | None]:
         """Run the full detection chain once and return peaks plus optional rate output."""
+        single_lead = self._normalize_polarity(single_lead, sampling_rate)
         r_peaks, ecg_rate = self._process_ecg_shared(single_lead, sampling_rate)
         if r_peaks is None or len(r_peaks) < 2:
             r_peaks = self._fallback_r_peaks(single_lead, sampling_rate)
             ecg_rate = None
         return r_peaks, ecg_rate
+
+    @staticmethod
+    def _normalize_polarity(single_lead: np.ndarray, sampling_rate: int) -> np.ndarray:
+        """Orient ECG before peak detection using NeuroKit's default waveform check."""
+        try:
+            import neurokit2 as nk
+
+            corrected, _ = nk.ecg_invert(single_lead, sampling_rate=sampling_rate)
+            return np.asarray(corrected, dtype=float)
+        except Exception:
+            # Keep the existing detection/fallback path available for short windows
+            # and environments without NeuroKit. No HR or annotation-based selection.
+            return single_lead
 
     def _process_ecg_shared(self, single_lead: np.ndarray, sampling_rate: int):
         """
@@ -275,13 +289,20 @@ class ECGSignalProcessor:
             return None
 
     def _estimate_quality(self, single_lead: np.ndarray, sampling_rate: int) -> float:
-        """Quick signal quality score in [0, 1]."""
+        """QRS similarity score in [0, 1]; not a calibrated HR/AF confidence."""
         try:
             import neurokit2 as nk
 
+            single_lead = self._normalize_polarity(single_lead, sampling_rate)
             cleaned = nk.ecg_clean(single_lead, sampling_rate=sampling_rate)
-            q = nk.ecg_quality(cleaned, sampling_rate=sampling_rate, approach="zhao2018")
-            score = float(np.nanmean(q)) if hasattr(q, "__len__") else float(q)
+            # The previous approach="zhao2018" did not select that method:
+            # NeuroKit still used its default numeric averageQRS output.
+            q = np.asarray(nk.ecg_quality(
+                cleaned, sampling_rate=sampling_rate, method="averageQRS",
+            ), dtype=float)
+            if q.size == 0 or not np.any(np.isfinite(q)):
+                return 0.0
+            score = float(np.mean(q[np.isfinite(q)]))
             return round(max(0.0, min(1.0, score)), 3)
         except Exception:
             return self._fallback_quality(single_lead)
@@ -293,6 +314,8 @@ class ECGSignalProcessor:
             return 0.0
         sig_power = np.var(single_lead)
         noise_power = np.var(np.diff(single_lead))
+        if not np.isfinite(sig_power) or not np.isfinite(noise_power) or sig_power <= 0:
+            return 0.0
         if noise_power == 0:
             return 1.0
         return round(min(1.0, sig_power / noise_power / 10.0), 3)
