@@ -29,8 +29,8 @@ live mode (currently a stub that returns no-alert).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Iterator
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 import numpy as np
 
@@ -73,6 +73,9 @@ class ProactivePipeline:
         decision: InterventionDecision | None = None,
         llm_judge: ProactiveLLMJudge | None = None,
         signal_processor: object | None = None,
+        evidence_provider: Callable[[Any], dict[str, Any]] | None = None,
+        af_confirmation_seconds: float = 0.0,
+        notification_recovery_seconds: float = 0.0,
     ) -> None:
         self.signal_processor = (
             signal_processor
@@ -87,6 +90,16 @@ class ProactivePipeline:
         )
         self.enable_embedding = enable_embedding
         self.embedding_dim = embedding_dim
+        if any(not np.isfinite(value) or value < 0 for value in (
+            af_confirmation_seconds, notification_recovery_seconds,
+        )):
+            raise ValueError("Confirmation and recovery durations must be finite and nonnegative.")
+        self.evidence_provider = evidence_provider
+        self.af_confirmation_seconds = af_confirmation_seconds
+        self.notification_recovery_seconds = notification_recovery_seconds
+        self._recovery_durations: dict[str, float] = {}
+        self._last_candidate_stream: tuple[str, str] | None = None
+        self._last_candidate_end_s: float | None = None
 
         self._open_alert_events: dict[str, _AlertEvent] = {}
         self._next_alert_event_id = 0
@@ -115,14 +128,52 @@ class ProactivePipeline:
         accel = getattr(window, "accel", None)
         if accel is not None:
             extra["accel"] = accel
-        vitals = self.signal_processor.extract_vitals(
-            window.signal, lead_index=0, fs=window.fs, **extra
-        )
-        vitals_dict = vitals.to_dict()
+        try:
+            vitals = self.signal_processor.extract_vitals(
+                window.signal, lead_index=0, fs=window.fs, **extra
+            )
+            vitals_dict = vitals.to_dict()
+        except Exception as exc:
+            if self.evidence_provider is None:
+                raise
+            logger.warning("Window vitals unavailable (%s).", type(exc).__name__)
+            vitals_dict = {}
 
         # 1b. Rhythm classification from RR intervals
         rr_intervals = vitals_dict.get("rr_intervals_ms")
         rhythm_class = classify_rhythm(rr_intervals)
+        evidence = None
+        availability = {}
+        if self.evidence_provider is not None:
+            key = (window.patient_id, window.segment_id)
+            stream_changed = self._last_candidate_stream is not None and key != self._last_candidate_stream
+            clock_gap = self._last_candidate_end_s is not None and not np.isclose(
+                window.stream_offset_s, self._last_candidate_end_s, rtol=0, atol=1e-6,
+            )
+            if stream_changed or clock_gap:
+                if stream_changed:
+                    self.tracker = HealthStateTracker()
+                    self._open_alert_events.clear()
+                else:
+                    self.tracker.interrupt_short_window()
+                self._recovery_durations.clear()
+                self.decision.invalidate_evidence_cache()
+            self._last_candidate_stream = key
+            self._last_candidate_end_s = window.stream_offset_s + float(window.n_samples) / float(window.fs)
+            try:
+                evidence = dict(self.evidence_provider(window))
+                if any(type(evidence.get(name)) is not bool for name in ("hr_available", "rhythm_available")):
+                    raise ValueError("Candidate evidence must provide boolean availability.")
+                if evidence.get("rhythm_class") not in {"AF", "NonAF", "Unknown"}:
+                    raise ValueError("Candidate evidence must provide a known rhythm class.")
+                evidence["rhythm_available"] = evidence["rhythm_available"] and evidence["rhythm_class"] != "Unknown"
+            except Exception as exc:
+                logger.warning("Window evidence unavailable (%s).", type(exc).__name__)
+                evidence = {"hr_available": False, "rhythm_available": False,
+                            "rhythm_class": "Unknown", "error_type": type(exc).__name__}
+            evidence["continuity_interrupted"] = bool(stream_changed or clock_gap)
+            rhythm_class = evidence["rhythm_class"] if evidence["rhythm_available"] else "Unknown"
+            availability = {name: evidence[name] for name in ("hr_available", "rhythm_available")}
 
         # 2. Tracker update (numeric channel + rhythm)
         window_duration_s = float(window.n_samples) / float(window.fs or 1)
@@ -130,6 +181,7 @@ class ProactivePipeline:
             vitals_dict,
             rhythm_class=rhythm_class,
             window_duration_s=window_duration_s,
+            **availability,
         )
 
         # 3. Embedding channel (stub in Phase 1)
@@ -144,16 +196,42 @@ class ProactivePipeline:
         state["window_meta"] = {
             "window_duration_s": float(window.n_samples) / float(window.fs or 1),
         }
+        if evidence is not None:
+            state["window_evidence"] = evidence
 
         # 4. High-level intervention decision: run rule-based and LLM
         #    judges, then merge their outputs.
         decision_outcome = self.decision.evaluate(state)
         merged = decision_outcome.final_result
+        confirmation_pending = False
+        if self.af_confirmation_seconds > 0:
+            events = _notification_events(merged)
+            duration = state["short"].get("af_episode_duration_s")
+            if "af" in events and (duration is None or duration < self.af_confirmation_seconds):
+                confirmation_pending = True
+                events.pop("af")
+                merged = replace(merged, intervene=bool(events), event_urgencies=events,
+                                 urgency=max(events.values(), key=_urgency_rank) if events else Urgency.NONE)
 
         condition_active = merged.intervene
+        recovery_available = None
+        if evidence is not None:
+            short = state["short"]
+            hr_ok = short.get("hr_available") is True
+            rhythm_ok = short.get("rhythm_available") is True
+            recovery_available = {
+                "af": rhythm_ok and rhythm_class == "NonAF",
+                "bradycardia": hr_ok, "tachycardia": hr_ok,
+                "irregular_rhythm": rhythm_ok, "other": hr_ok or rhythm_ok,
+            }
         emit_intervention = self._should_emit_intervention(
             merged, judgement_valid=decision_outcome.judge_decision.valid,
+            window_duration_s=window_duration_s, recovery_available=recovery_available,
         )
+        if confirmation_pending and not condition_active:
+            self._emission_reason = "af_confirmation_pending"
+        if evidence is not None and state["short"].get("hr_available") is False and state["short"].get("rhythm_available") is False:
+            self._emission_reason = "input_unavailable"
 
         # 6. Bookkeeping: count distinct emitted events for any future
         #    long-window rules.
@@ -184,6 +262,10 @@ class ProactivePipeline:
             "alert_event_ids": {name: event.event_id for name, event in self._open_alert_events.items()},
             "notified_event_types": list(self._notified_event_types),
             "emission_reason": self._emission_reason,
+            **({"window_evidence": evidence,
+                "window_available_at_s": window.stream_offset_s + window_duration_s,
+                "af_confirmation_pending": confirmation_pending,
+                "recovery_durations_s": dict(self._recovery_durations)} if evidence is not None else {}),
         }
 
     # Keep backward compat with skeleton's method name
@@ -247,21 +329,31 @@ class ProactivePipeline:
         return results
 
     # ------------------------------------------------------------------
-    # Alert-emit deduplication (unchanged behaviour from previous version)
+    # Notification identity; candidate mode can wait for valid recovery.
     # ------------------------------------------------------------------
 
-    def _should_emit_intervention(self, result: InterventionResult, *, judgement_valid: bool = True) -> bool:
+    def _should_emit_intervention(
+        self, result: InterventionResult, *, judgement_valid: bool = True,
+        window_duration_s: float = 10.0, recovery_available: dict[str, bool] | None = None,
+    ) -> bool:
         """
         Notify on a new event type or escalation beyond its notified peak.
         A valid judgement can close absent types; unavailable is not recovery.
         """
         events = _notification_events(result)
         self._notified_event_types = []
-        if judgement_valid:
-            for name in set(self._open_alert_events) - set(events):
+        for name in set(self._open_alert_events) - set(events):
+            can_recover = judgement_valid and (recovery_available is None or recovery_available.get(name, True))
+            if not can_recover:
+                self._recovery_durations[name] = 0.0
+                continue
+            self._recovery_durations[name] = self._recovery_durations.get(name, 0.0) + window_duration_s
+            if self._recovery_durations[name] >= self.notification_recovery_seconds:
                 del self._open_alert_events[name]
+                self._recovery_durations.pop(name, None)
         reasons = set()
         for name, urgency in sorted(events.items()):
+            self._recovery_durations.pop(name, None)
             previous = self._open_alert_events.get(name)
             if previous is None:
                 self._next_alert_event_id += 1

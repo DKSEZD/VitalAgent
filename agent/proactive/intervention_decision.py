@@ -561,6 +561,7 @@ class RuleBasedJudge:
             grounded rules.
         """
         del embedding_zscore  # unused; kept for pipeline compatibility
+        health_state = _mask_unavailable_evidence(health_state)
 
         triggered_rule_ids: list[str] = []
         reasons: list[str] = []
@@ -700,6 +701,7 @@ class InterventionDecision:
         health_state: dict[str, Any],
         embedding_zscore: float = 0.0,
     ) -> InterventionDecisionOutcome:
+        health_state = _mask_unavailable_evidence(health_state)
         rule_result = self.rule_judge.evaluate(
             health_state,
             embedding_zscore=embedding_zscore,
@@ -717,6 +719,12 @@ class InterventionDecision:
 
     def get_rule(self, rule_id: str) -> ClinicalRule | None:
         return self.rule_judge.get_rule(rule_id)
+
+    def invalidate_evidence_cache(self) -> None:
+        """Evidence interruption does not change provider outage state."""
+        self._judge_cache = None
+        self._last_judge_signature = None
+        self._windows_since_judge_call = 0
 
     def describe_rules(self) -> list[dict[str, Any]]:
         return self.rule_judge.describe_rules()
@@ -739,6 +747,14 @@ class InterventionDecision:
         Reuse only a valid verdict for the same rule and physiological state.
         Failed verdicts remain unavailable during a bounded provider cooldown.
         """
+        short = state.get("short") or {}
+        if short.get("hr_available") is False and short.get("rhythm_available") is False:
+            from agent.proactive.llm_judge import JudgeDecision
+
+            self._judge_invoked = False
+            self.invalidate_evidence_cache()
+            # Input rejection is not a failed provider call or API recovery.
+            return JudgeDecision.failed("input_unavailable"), False
         self._judge_invoked = True
         cooling_down = self._failure_cooldown_windows > 0
         if cooling_down:
@@ -882,8 +898,25 @@ def _judge_input_signature(state: dict[str, Any]) -> tuple:
     return (
         short.get("rhythm_class"), short.get("rhythm_regular"), hr_band,
         af_confirmed, ratio is not None and ratio >= 0.5,
+        *((short.get("hr_available"), short.get("rhythm_available"))
+          if "hr_available" in short or "rhythm_available" in short else ()),
         should_invoke_judge(state),
     )
+
+
+def _mask_unavailable_evidence(state: dict[str, Any]) -> dict[str, Any]:
+    """Mask current rejected evidence without mutating a caller's raw logging."""
+    short = state.get("short") or {}
+    hr = short.get("hr_bpm")
+    invalid_hr = short.get("hr_available") is not None and (hr is None or not math.isfinite(hr))
+    if short.get("hr_available") is not False and short.get("rhythm_available") is not False and not invalid_hr:
+        return state
+    usable = dict(short)
+    if short.get("hr_available") is False or invalid_hr:
+        usable.update(hr_available=False, hr_bpm=None, tachycardia_ratio_5min=None, tachycardia_sample_count=0)
+    if short.get("rhythm_available") is False:
+        usable.update(rhythm_class="Unknown", rhythm_regular=None, af_episode_duration_s=None)
+    return {**state, "short": usable}
 
 
 def _urgency_rank(u: Urgency) -> int:

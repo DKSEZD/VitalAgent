@@ -148,20 +148,20 @@ def should_invoke_judge(health_state: dict[str, Any]) -> bool:
     short = health_state.get("short") or {}
 
     hr = short.get("hr_bpm")
-    if hr is not None:
+    if hr is not None and short.get("hr_available") is not False:
         if hr < _GATE_HR_LOW_BPM or hr > _GATE_HR_HIGH_BPM:
             return True
 
     rhythm_class = short.get("rhythm_class")
-    if rhythm_class is not None and rhythm_class != "N":
+    if short.get("rhythm_available") is not False and rhythm_class is not None and rhythm_class not in {"N", "NonAF"}:
         return True
 
     rhythm_regular = short.get("rhythm_regular")
-    if rhythm_regular is False:
+    if short.get("rhythm_available") is not False and rhythm_regular is False:
         return True
 
     tachy_ratio = short.get("tachycardia_ratio_5min")
-    if tachy_ratio is not None and tachy_ratio >= 0.5:
+    if short.get("hr_available") is not False and tachy_ratio is not None and tachy_ratio >= 0.5:
         return True
 
     return False
@@ -423,6 +423,12 @@ class ProactiveLLMJudge:
           4. On any parsing / call error, fall back to no-alert with
              a logged warning. The rule layer is the safety net.
         """
+        from agent.proactive.intervention_decision import _mask_unavailable_evidence
+
+        health_state = _mask_unavailable_evidence(health_state)
+        short = health_state.get("short") or {}
+        if short.get("hr_available") is False and short.get("rhythm_available") is False:
+            return JudgeDecision.failed("input_unavailable")
         if not should_invoke_judge(health_state):
             return JudgeDecision.no_alert()
 
@@ -688,6 +694,9 @@ def _build_user_message(
     patient_context: dict[str, Any],
 ) -> str:
     """Format the per-window input as a user message."""
+    from agent.proactive.intervention_decision import _mask_unavailable_evidence
+
+    health_state = _mask_unavailable_evidence(health_state)
     short = health_state.get("short") or {}
     payload = {
         "short_window": {
@@ -700,6 +709,25 @@ def _build_user_message(
         },
         "patient_context": patient_context,
     }
+    if "hr_available" in short or "rhythm_available" in short:
+        payload["short_window"].update(
+            hr_available=short.get("hr_available"), rhythm_available=short.get("rhythm_available"),
+        )
+        evidence = health_state.get("window_evidence") or {}
+        model = evidence.get("model") or {}
+        payload["window_evidence"] = {
+            "source": evidence.get("source"), "quality_label": evidence.get("quality_label"),
+            "model_valid": model.get("valid"), "af_score": model.get("af_score"),
+            "afl_score": model.get("afl_score"),
+        }
+        return (
+            "Evaluate the following window. Reply with the JSON decision object.\n"
+            "Unavailable evidence is not a normal result. NonAF means this tool did not "
+            "detect AF/AFL, not normal sinus rhythm. AF is coarse AF/AFL-positive evidence; "
+            "the separate head scores do not constitute a diagnosis. AF duration counts consecutive usable "
+            "positive windows. Scores and quality labels are not calibrated medical confidence.\n\n"
+            f"{json.dumps(payload, indent=2)}"
+        )
     return (
         "Evaluate the following window. Reply with the JSON decision object.\n\n"
         f"{json.dumps(payload, indent=2)}"

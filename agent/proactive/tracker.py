@@ -45,6 +45,9 @@ class ShortWindow:
     rhythm_class: str | None = None
     # Seconds the current AF episode has lasted (None if not in AF).
     af_episode_duration_s: float | None = None
+    # None preserves the legacy path; explicit availability enables the candidate.
+    hr_available: bool | None = None
+    rhythm_available: bool | None = None
     timestamp: str = ""
 
 
@@ -156,6 +159,8 @@ class HealthStateTracker:
         update_baseline: bool = True,
         rhythm_class: str | None = None,
         window_duration_s: float = 10.0,
+        hr_available: bool | None = None,
+        rhythm_available: bool | None = None,
     ) -> None:
         """
         Update windows with new vital parameters from ECGSignalProcessor.
@@ -177,6 +182,15 @@ class HealthStateTracker:
         """
         hr = vital_params.get("hr_bpm")
         rr_list = vital_params.get("rr_intervals_ms", [])
+        if hr_available is not None:
+            hr_available = bool(hr_available and hr is not None and math.isfinite(hr))
+        self.short_window.hr_available = hr_available
+        self.short_window.rhythm_available = rhythm_available
+        if hr_available is False:
+            hr = None
+            rr_list = []
+        if rhythm_available is False:
+            rhythm_class = "Unknown"
 
         # --- Short window: HR + tachycardia tracking ---
         self.short_window.hr_bpm = hr
@@ -212,10 +226,9 @@ class HealthStateTracker:
             if self._af_episode_duration_s is None:
                 self._af_episode_duration_s = 0.0
             self._af_episode_duration_s += window_duration_s
-        elif rhythm_class in ("N", "Other"):
-            # Only confirmed non-AF rhythms reset the episode.
-            # "Unknown" (insufficient data) preserves the running episode
-            # so transient signal-quality drops don't break AHRE timing.
+        elif rhythm_class in ("N", "Other", "NonAF") or rhythm_available is not None:
+            # Explicit candidate input tracks consecutive usable evidence.
+            # Unknown interrupts its clock. Legacy callers retain the old pause.
             self._af_episode_duration_s = None
 
         self.short_window.af_episode_duration_s = self._af_episode_duration_s
@@ -255,7 +268,7 @@ class HealthStateTracker:
         # --- Long window: running baseline ---
         # In MVP, we don't have real day boundaries.
         # We just track the running baseline from medium-window data.
-        if update_baseline and self.medium_window.mean_hr is not None:
+        if update_baseline and hr_available is not False and self.medium_window.mean_hr is not None:
             if self.long_window.resting_hr_baseline is None:
                 self.long_window.resting_hr_baseline = self.medium_window.mean_hr
             else:
@@ -368,6 +381,14 @@ class HealthStateTracker:
     # State queries
     # ------------------------------------------------------------------
 
+    def interrupt_short_window(self) -> None:
+        """A missing clock interval breaks current evidence, not historical memory."""
+        self._af_episode_duration_s = None
+        self._hr_short.clear()
+        self._rr_short.clear()
+        self._hr_tachy_window.clear()
+        self.short_window = ShortWindow()
+
     def get_current_state(self) -> dict[str, Any]:
         """
         Return a snapshot of the current health state across all windows.
@@ -381,6 +402,10 @@ class HealthStateTracker:
                 "af_episode_duration_s": self.short_window.af_episode_duration_s,
                 "tachycardia_ratio_5min": self.short_window.tachycardia_ratio_5min,
                 "tachycardia_sample_count": self.short_window.tachycardia_sample_count,
+                **{name: value for name, value in (
+                    ("hr_available", self.short_window.hr_available),
+                    ("rhythm_available", self.short_window.rhythm_available),
+                ) if value is not None},
             },
             "medium": {
                 "mean_hr": self.medium_window.mean_hr,

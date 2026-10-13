@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 ECGFounderMode = Literal["12_lead", "single_lead"]
 _DEFAULT_MODE: ECGFounderMode = "12_lead"
+ECGFOUNDER_WINDOW_PREPROCESSING = "ecgfounder-04edac7-filter-bandpass-500hz-10s"
 
 
 class ECGFounderSetupError(RuntimeError):
@@ -179,6 +180,147 @@ def z_score_normalize(signal: np.ndarray) -> np.ndarray:
     mean = float(np.mean(signal))
     std = float(np.std(signal))
     return ((signal - mean) / (std + 1e-8)).astype(np.float32)
+
+
+def prepare_ecgfounder_window(
+    signal: np.ndarray, sampling_rate: int, *, sample_valid_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Prepare one complete 10-second single-lead window, without time stretching.
+
+    Filtering follows upstream util.filter_bandpass at revision 04edac7.
+    All filtering stays inside the completed window; its result is available
+    after the window ends. This is not the paper's different filter recipe.
+    Flat/nonfinite/incomplete input is rejected rather than called normal.
+    Accepted finite input is not a guarantee of clinically usable signal.
+    """
+    from scipy.signal import butter, filtfilt, iirnotch, medfilt
+
+    if (
+        isinstance(sampling_rate, bool)
+        or not isinstance(sampling_rate, (int, np.integer))
+        or sampling_rate <= 0
+    ):
+        raise ValueError("invalid_sampling_rate")
+    single = np.asarray(signal, dtype=float)
+    if single.ndim == 2 and single.shape[0] == 1:
+        single = single[0]
+    if single.ndim != 1:
+        raise ValueError("expected_single_lead")
+    if single.size != sampling_rate * 10:
+        raise ValueError("expected_complete_10_second_window")
+    if sample_valid_mask is not None:
+        mask = np.asarray(sample_valid_mask)
+        if mask.dtype != np.bool_ or mask.shape != single.shape:
+            raise ValueError("invalid_sample_valid_mask")
+        if not np.all(mask):
+            raise ValueError("known_missing_samples")
+    if not np.all(np.isfinite(single)):
+        raise ValueError("nonfinite_signal")
+    if np.ptp(single) == 0:
+        raise ValueError("flat_signal")
+
+    # A verified 10-second input makes the existing length interpolation
+    # equivalent to resampling to 500 Hz, without compressing a longer record.
+    prepared = resample_signal_to_length(single.reshape(1, -1), 5000)
+    b, a = iirnotch(50, 30, fs=500)
+    prepared[0] = filtfilt(b, a, prepared[0])
+    b, a = butter(N=4, Wn=[0.67, 40], btype="bandpass", fs=500)
+    prepared[0] = filtfilt(b, a, prepared[0])
+    prepared[0] -= medfilt(prepared[0], kernel_size=201)
+    if not np.all(np.isfinite(prepared)) or np.std(prepared) == 0:
+        raise ValueError("invalid_preprocessed_signal")
+    return z_score_normalize(prepared)
+
+
+def infer_ecgfounder_window(
+    signal: np.ndarray, sampling_rate: int, *, sample_valid_mask: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Return local single-lead AF/AFL scores without choosing alert thresholds.
+
+    This candidate entry point does not download assets or change proactive
+    defaults. ``valid`` means the input contract and inference succeeded;
+    signal quality and score calibration still require independent validation.
+    """
+    result: dict[str, Any] = {
+        "valid": False,
+        "error_type": None,
+        "af_score": None,
+        "afl_score": None,
+        "preprocessing": ECGFOUNDER_WINDOW_PREPROCESSING,
+    }
+    try:
+        prepared = prepare_ecgfounder_window(
+            signal, sampling_rate, sample_valid_mask=sample_valid_mask,
+        )
+        checkpoint_path = ecgfounder_checkpoint_1lead_path()
+        tasks_path = ecgfounder_repo_root() / "tasks.txt"
+        if not checkpoint_path.is_file() or not tasks_path.is_file():
+            raise ECGFounderSetupError("local_assets_missing")
+        if checkpoint_path.stat().st_size == 0:
+            raise ECGFounderSetupError("local_checkpoint_empty")
+        runtime = load_ecgfounder_runtime("single_lead")
+        if runtime["missing_keys"] or runtime["unexpected_keys"]:
+            raise ECGFounderSetupError("checkpoint_keys_mismatch")
+        tasks = runtime["tasks"]
+        if len(tasks) != len(set(tasks)) or not {
+            "ATRIAL FIBRILLATION", "ATRIAL FLUTTER",
+        }.issubset(tasks):
+            raise ECGFounderSetupError("diagnostic_labels_mismatch")
+        torch = runtime["torch"]
+        with torch.inference_mode():
+            input_tensor = torch.from_numpy(prepared).unsqueeze(0).to(runtime["device"])
+            probabilities = torch.sigmoid(runtime["model"](input_tensor)).cpu().numpy()
+        if probabilities.shape != (1, len(tasks)) or not np.all(np.isfinite(probabilities)):
+            raise ECGFounderSetupError("invalid_model_output")
+        scores = dict(zip(tasks, probabilities[0], strict=True))
+        result.update(
+            valid=True,
+            af_score=float(scores["ATRIAL FIBRILLATION"]),
+            afl_score=float(scores["ATRIAL FLUTTER"]),
+        )
+    except (ValueError, ECGFounderSetupError, OSError, RuntimeError) as exc:
+        result["error_type"] = str(exc)
+    return result
+
+
+def ecgfounder_window_evidence(
+    signal: np.ndarray, sampling_rate: int, *, sample_valid_mask: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Explicit development candidate: separate model validity and SQI availability.
+
+    Zhao's default Unacceptable category abstains; other categories are not
+    calibrated medical confidence. A nonpositive AF/AFL score is NonAF, not N.
+    HR acceptance and rhythm acceptance remain separate if inference fails.
+    No network assets are fetched by this entry point.
+    """
+    evidence: dict[str, Any] = {
+        "source": "ecgfounder_zhao_candidate",
+        "hr_available": False, "rhythm_available": False,
+        "rhythm_class": "Unknown", "quality_label": None,
+        "quality_error_type": None,
+    }
+    try:
+        import neurokit2 as nk
+
+        prepare_ecgfounder_window(signal, sampling_rate, sample_valid_mask=sample_valid_mask)
+        single = np.asarray(signal, dtype=float).reshape(-1)
+        corrected, _ = nk.ecg_invert(single, sampling_rate=sampling_rate)
+        cleaned = nk.ecg_clean(corrected, sampling_rate=sampling_rate)
+        quality = nk.ecg_quality(cleaned, sampling_rate=sampling_rate, method="zhao2018")
+        if quality not in {"Excellent", "Barely acceptable", "Unacceptable"}:
+            raise ValueError("invalid_quality_label")
+        evidence["quality_label"] = quality
+        evidence["hr_available"] = quality != "Unacceptable"
+    except Exception as exc:
+        evidence["quality_error_type"] = str(exc)
+    prediction = infer_ecgfounder_window(signal, sampling_rate, sample_valid_mask=sample_valid_mask)
+    evidence["model"] = prediction
+    evidence["rhythm_available"] = evidence["hr_available"] and prediction["valid"]
+    if evidence["rhythm_available"]:
+        evidence["rhythm_class"] = (
+            "AF" if max(prediction["af_score"], prediction["afl_score"]) > 0.5 else "NonAF"
+        )
+    return evidence
 
 
 @lru_cache(maxsize=2)

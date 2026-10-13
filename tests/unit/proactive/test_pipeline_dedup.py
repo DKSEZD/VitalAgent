@@ -244,6 +244,62 @@ def _af_state(hr=93.3, duration=20.0):
     }
 
 
+def test_input_rejection_clears_verdict_without_provider_failure_cooldown():
+    judge = MagicMock(enabled=True)
+    judge.evaluate.return_value = JudgeDecision(intervene=True, urgency=Urgency.LOW, event_types=["af"])
+    decision = InterventionDecision(llm_judge=judge)
+    positive = _af_state(duration=30)
+    positive["short"].update(hr_available=True, rhythm_available=True)
+    assert decision.evaluate(positive).final_result.intervene
+    assert decision.evaluate(positive).judge_cached
+    rejected = _af_state(hr=12, duration=80)
+    rejected["short"].update(hr_available=False, rhythm_available=False, tachycardia_ratio_5min=.95, tachycardia_sample_count=30)
+    outcome = decision.evaluate(rejected)
+    assert not outcome.final_result.intervene
+    assert outcome.judge_decision.error_type == "input_unavailable"
+    assert not outcome.judge_invoked
+    assert decision._judge_cache is None
+    assert decision._failure_cooldown_windows == 0
+    assert rejected["short"]["hr_bpm"] == 12
+    assert decision.evaluate(positive).judge_invoked
+    assert judge.evaluate.call_count == 2
+
+
+def test_availability_change_refreshes_cache_and_payload_masks_stale_values():
+    from agent.proactive.llm_judge import _build_user_message
+    import json
+
+    judge = MagicMock(enabled=True)
+    judge.evaluate.return_value = JudgeDecision.no_alert()
+    decision = InterventionDecision(llm_judge=judge)
+    first = _af_state(duration=30)
+    first["short"].update(hr_available=True, rhythm_available=True)
+    decision.evaluate(first)
+    second = _af_state(hr=12, duration=40)
+    second["short"].update(hr_available=False, rhythm_available=True)
+    assert decision.evaluate(second).judge_invoked
+    message = _build_user_message(second, {})
+    payload = json.loads(message[message.index("{"):])
+    assert payload["short_window"]["hr_bpm"] is None
+    assert payload["short_window"]["rhythm_class"] == "AF"
+
+
+def test_input_rejection_does_not_clear_an_existing_provider_cooldown():
+    judge = MagicMock(enabled=True)
+    judge.evaluate.return_value = JudgeDecision.failed("provider_timeout")
+    decision = InterventionDecision(llm_judge=judge)
+    healthy = _af_state(duration=30)
+    healthy["short"].update(hr_available=True, rhythm_available=True)
+    assert decision.evaluate(healthy).judge_decision.error_type == "provider_timeout"
+    budget = decision._failure_cooldown_windows
+    rejected = _af_state(duration=30)
+    rejected["short"].update(hr_available=False, rhythm_available=False)
+    assert decision.evaluate(rejected).judge_decision.error_type == "input_unavailable"
+    assert decision._failure_cooldown_windows == budget
+    assert decision.evaluate(healthy).judge_decision.error_type == "provider_timeout"
+    assert judge.evaluate.call_count == 1
+
+
 def test_normal_to_af_and_confirmation_boundary_refresh_without_changing_hr_rules(monkeypatch):
     calls = []
     judge = ProactiveLLMJudge(force_enabled=True)

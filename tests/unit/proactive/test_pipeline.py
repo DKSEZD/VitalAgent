@@ -305,3 +305,101 @@ def test_run_on_windows_appends_hourly_and_final_snapshots() -> None:
 
     assert len(results) == 361
     assert snapshot_calls == [1, 2]
+
+
+def _evidence(rhythm="AF", hr_available=True, rhythm_available=True):
+    return {"hr_available": hr_available, "rhythm_available": rhythm_available, "rhythm_class": rhythm}
+
+
+def test_candidate_confirmation_gap_and_recovery_keep_independent_identity(monkeypatch):
+    evidence = [_evidence()] * 3 + [_evidence("Unknown", False, False)] + [_evidence()] * 3 + [_evidence("NonAF")] * 2 + [_evidence()] * 3
+    source = iter(evidence)
+    pipeline = ProactivePipeline(evidence_provider=lambda window: next(source),
+                                 af_confirmation_seconds=30, notification_recovery_seconds=20)
+    _install_vitals_stub(pipeline)
+    def decision(state):
+        available = state["short"]["rhythm_available"]
+        judge = (JudgeDecision(intervene=True, urgency=Urgency.LOW, event_types=["af"])
+                 if available and state["short"]["rhythm_class"] == "AF" else
+                 JudgeDecision.no_alert() if available else JudgeDecision.failed("input_unavailable"))
+        return InterventionDecisionOutcome(judge.to_intervention_result(), InterventionResult(), judge)
+    monkeypatch.setattr(pipeline.decision, "evaluate", decision)
+    results = [pipeline.process_window(_make_window(i)) for i in range(len(evidence))]
+    assert [r["window_index"] for r in results if r["intervene"]] == [2, 11]
+    assert results[3]["alert_event_ids"] == {"af": 1}
+    assert results[4]["af_confirmation_pending"]
+    assert results[6]["alert_event_ids"] == {"af": 1}
+    assert results[7]["alert_event_ids"] == {"af": 1}
+    assert results[8]["alert_event_ids"] == {}
+    assert results[11]["alert_event_ids"] == {"af": 2}
+    assert results[2]["window_available_at_s"] == 30
+
+
+def test_candidate_unavailable_vitals_cannot_fire_real_hr_rule_or_judge():
+    class Judge:
+        enabled = True
+        def evaluate(self, state):
+            raise AssertionError("Rejected input must not enter judge")
+    pipeline = ProactivePipeline(llm_judge=Judge(), evidence_provider=lambda w: _evidence("Unknown", False, False))
+    _install_vitals_stub(pipeline, _DummyVitals(hr_bpm=12))
+    result = pipeline.process_window(_make_window())
+    assert result["vitals"]["hr_bpm"] == 12
+    assert pipeline.tracker.short_window.hr_bpm is None
+    assert not result["intervene"]
+    assert result["judge_layer"]["error_type"] == "input_unavailable"
+    assert result["judge_layer"]["attempt_count"] == 0
+    assert pipeline.decision._failure_cooldown_windows == 0
+    assert result["emission_reason"] == "input_unavailable"
+
+
+def test_confirmation_does_not_suppress_other_valid_notification_types(monkeypatch):
+    pipeline = ProactivePipeline(evidence_provider=lambda w: _evidence(), af_confirmation_seconds=30)
+    _install_vitals_stub(pipeline)
+    alert = _typed_alert({"af": Urgency.MEDIUM, "bradycardia": Urgency.CRITICAL})
+    monkeypatch.setattr(pipeline.decision, "evaluate", lambda state: InterventionDecisionOutcome(alert, alert, JudgeDecision.no_alert()))
+    result = pipeline.process_window(_make_window())
+    assert result["condition_active"] and result["intervene"]
+    assert result["notified_event_types"] == ["bradycardia"]
+    assert result["urgency"] == "critical"
+
+
+def test_candidate_clock_gap_resets_duration_and_cache_but_preserves_identity(monkeypatch):
+    pipeline = ProactivePipeline(evidence_provider=lambda w: _evidence(),
+                                 af_confirmation_seconds=30, notification_recovery_seconds=20)
+    _install_vitals_stub(pipeline)
+    af = _typed_alert({"af": Urgency.LOW})
+    monkeypatch.setattr(pipeline.decision, "evaluate", lambda state: InterventionDecisionOutcome(af, InterventionResult(), JudgeDecision.no_alert()))
+    for i in range(3):
+        pipeline.process_window(_make_window(i))
+    identity = pipeline._open_alert_events["af"].event_id
+    pipeline.decision._judge_cache = JudgeDecision.no_alert()
+    result = pipeline.process_window(_make_window(4))  # window 3 absent
+    assert result["window_evidence"]["continuity_interrupted"]
+    assert pipeline.tracker.short_window.af_episode_duration_s == 10
+    assert pipeline.tracker.short_window.tachycardia_sample_count == 1
+    assert not result["intervene"]
+    assert pipeline._open_alert_events["af"].event_id == identity
+    assert pipeline.decision._judge_cache is None
+
+
+def test_candidate_peak_failure_keeps_independent_af_evidence():
+    pipeline = ProactivePipeline(evidence_provider=lambda w: _evidence())
+    def failed_vitals(*args, **kwargs):
+        raise ValueError("peak extraction failed")
+    pipeline.signal_processor.extract_vitals = failed_vitals
+    result = pipeline.process_window(_make_window())
+    short = pipeline.tracker.get_current_state()["short"]
+    assert short["hr_available"] is False
+    assert short["rhythm_available"] is True
+    assert short["af_episode_duration_s"] == 10
+    assert result["vitals"] == {}
+
+
+def test_model_unavailable_does_not_disable_valid_hr_rule():
+    pipeline = ProactivePipeline(evidence_provider=lambda w: _evidence("Unknown", True, True))
+    _install_vitals_stub(pipeline, _DummyVitals(hr_bpm=25))
+    result = pipeline.process_window(_make_window())
+    assert result["intervene"]
+    assert result["notified_event_types"] == ["bradycardia"]
+    assert pipeline.tracker.short_window.af_episode_duration_s is None
+    assert pipeline.tracker.short_window.rhythm_available is False

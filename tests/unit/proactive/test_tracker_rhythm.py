@@ -188,3 +188,28 @@ def test_custom_window_duration_scales_episode() -> None:
 
     state = tracker.get_current_state()
     assert state["short"]["af_episode_duration_s"] == 20.0  # 4 * 5s
+
+
+def test_explicit_unavailable_input_breaks_clock_without_carrying_hr():
+    tracker = HealthStateTracker()
+    tracker.update_vitals(_vitals(), rhythm_class="AF", hr_available=True, rhythm_available=True)
+    baseline = tracker.long_window.resting_hr_baseline
+    tracker.update_vitals(_vitals(hr=12), rhythm_class="AF", hr_available=False, rhythm_available=False)
+    short = tracker.get_current_state()["short"]
+    assert short["hr_bpm"] is None
+    assert short["af_episode_duration_s"] is None
+    assert short["rhythm_class"] == "Unknown"
+    assert tracker.short_window.latest_rr_intervals_ms == []
+    assert tracker.long_window.resting_hr_baseline == baseline
+    tracker.update_vitals(_vitals(), rhythm_class="AF", hr_available=True, rhythm_available=True)
+    assert tracker.short_window.af_episode_duration_s == 10
+
+
+def test_hr_missing_does_not_discard_usable_af_waveform_evidence():
+    tracker = HealthStateTracker()
+    tracker.update_vitals({}, rhythm_class="AF", hr_available=False, rhythm_available=True)
+    assert tracker.short_window.hr_bpm is None
+    assert tracker.short_window.af_episode_duration_s == 10
+    tracker.update_vitals(_vitals(), rhythm_class="NonAF", hr_available=True, rhythm_available=True)
+    assert tracker.short_window.af_episode_duration_s is None
+    assert tracker.short_window.rhythm_class == "NonAF"
