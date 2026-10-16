@@ -198,3 +198,24 @@ def test_evidence_distinguishes_sqi_and_model_failure(monkeypatch, quality, mode
     assert result["rhythm_available"] is expected_rhythm
     assert result["rhythm_class"] == label
     assert result["model"] is prediction
+
+
+@pytest.mark.parametrize("model_valid,missing,expected_hr,expected_rhythm", [
+    (True, False, True, True), (False, False, True, False), (True, True, False, False),
+])
+def test_camera_ready_evidence_has_independent_hr_and_rhythm_availability(
+    monkeypatch, model_valid, missing, expected_hr, expected_rhythm,
+):
+    from types import SimpleNamespace
+
+    prediction = {"valid": model_valid, "af_score": .1, "afl_score": .8}
+    monkeypatch.setattr(ecgfounder_runtime, "infer_ecgfounder_window", lambda *a, **kw: prediction)
+    t = np.arange(2500)/250
+    mask = np.ones(2500, dtype=bool)
+    if missing:
+        mask[10] = False
+    window = SimpleNamespace(signal=np.sin(2*np.pi*5*t), fs=250, sample_valid_mask=mask)
+    result = ecgfounder_runtime.ecgfounder_rhythm_evidence(window)
+    assert result["hr_available"] is expected_hr
+    assert result["rhythm_available"] is expected_rhythm
+    assert result["rhythm_class"] == ("AF" if expected_rhythm else "Unknown")

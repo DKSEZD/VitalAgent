@@ -168,7 +168,7 @@ def run_multi_patient_evaluation(
     )
     output_dir = args.output_dir or Path("results/proactive")
     output_dir.mkdir(parents=True, exist_ok=True)
-    make_pipeline = pipeline_factory or (lambda: _make_pipeline(args.llm_mode))
+    make_pipeline = pipeline_factory or (lambda: _make_pipeline(args.llm_mode, getattr(args, "monitoring_profile", "existing")))
 
     csv_rows: list[dict[str, Any]] = []
     for patient in patients:

@@ -403,3 +403,70 @@ def test_model_unavailable_does_not_disable_valid_hr_rule():
     assert result["notified_event_types"] == ["bradycardia"]
     assert pipeline.tracker.short_window.af_episode_duration_s is None
     assert pipeline.tracker.short_window.rhythm_available is False
+
+
+def _scored_evidence(score, *, available=True):
+    return {**_evidence("AF" if score > .5 else "NonAF", rhythm_available=available),
+            "model": {"valid": available, "af_score": score, "afl_score": .01}}
+
+
+def test_fixed_screening_normal_hr_weak_entry_and_confirmed_support():
+    source = iter(map(_scored_evidence, [.95, .7, .95, .95, .95, .6, .1, .6, .1, .1, .95, .95, .95]))
+    pipeline = ProactivePipeline(evidence_provider=lambda w: next(source), af_confirmation_seconds=30,
+                                 notification_recovery_seconds=20, af_entry_score_threshold=.9)
+    _install_vitals_stub(pipeline)
+    results = [pipeline.process_window(_make_window(i)) for i in range(13)]
+    assert [r["window_index"] for r in results if r["intervene"]] == [4, 12]
+    assert not results[1]["af_screening_layer"]["confirmed"]
+    assert results[5]["af_screening_layer"]["intervene"]
+    assert not results[6]["condition_active"] and results[6]["alert_event_ids"] == {"af": 1}
+    assert results[7]["condition_active"] and results[7]["alert_event_ids"] == {"af": 1}
+    assert results[9]["alert_event_ids"] == {}
+    assert all(not r["rule_layer"]["intervene"] for r in results)
+
+
+def test_fixed_screening_gap_or_missing_clears_entry_without_reopening_identity():
+    source = iter([_scored_evidence(.95)]*3 + [_scored_evidence(.95, available=False)] + [_scored_evidence(.95)]*6)
+    pipeline = ProactivePipeline(evidence_provider=lambda w: next(source), af_confirmation_seconds=30,
+                                 notification_recovery_seconds=20, af_entry_score_threshold=.9)
+    _install_vitals_stub(pipeline)
+    indices = [0, 1, 2, 3, 4, 5, 6, 8, 9, 10]
+    results = [pipeline.process_window(_make_window(i)) for i in indices]
+    assert [r["window_index"] for r in results if r["intervene"]] == [2]
+    assert results[3]["af_screening_layer"]["status"] == "input_unavailable"
+    assert results[6]["af_screening_layer"]["intervene"]
+    assert results[7]["window_evidence"]["continuity_interrupted"]
+    assert not results[7]["af_screening_layer"]["confirmed"]
+    assert results[9]["af_screening_layer"]["intervene"]
+    assert all(r["alert_event_ids"] == {"af": 1} for r in results[2:])
+
+
+def test_fixed_screening_is_independent_of_llm_failure():
+    class Judge:
+        enabled = False
+        def evaluate(self, state):
+            return JudgeDecision.failed("provider_unavailable")
+    pipeline = ProactivePipeline(llm_judge=Judge(), evidence_provider=lambda w: _scored_evidence(.95),
+                                 af_confirmation_seconds=30, notification_recovery_seconds=20,
+                                 af_entry_score_threshold=.9)
+    _install_vitals_stub(pipeline)
+    results = [pipeline.process_window(_make_window(i)) for i in range(3)]
+    assert results[-1]["notified_event_types"] == ["af"]
+    assert results[-1]["judge_layer"]["valid"] is False
+
+
+def test_fixed_entry_filters_early_llm_af_but_keeps_hr_and_allows_escalation():
+    class Judge:
+        enabled = True
+        def evaluate(self, state):
+            return JudgeDecision(intervene=True, urgency=Urgency.MEDIUM, event_types=["af"])
+    source = iter(map(_scored_evidence, [.95, .7, .95, .95, .95]))
+    pipeline = ProactivePipeline(llm_judge=Judge(), evidence_provider=lambda w: next(source),
+                                 af_confirmation_seconds=30, notification_recovery_seconds=20,
+                                 af_entry_score_threshold=.9)
+    _install_vitals_stub(pipeline, _DummyVitals(hr_bpm=25))
+    results = [pipeline.process_window(_make_window(i)) for i in range(5)]
+    assert results[0]["notified_event_types"] == ["bradycardia"]
+    assert all("af" not in r["event_urgencies"] for r in results[:4])
+    assert results[4]["notified_event_types"] == ["af"]
+    assert results[4]["event_urgencies"]["af"] == "medium"

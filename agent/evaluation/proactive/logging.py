@@ -56,7 +56,7 @@ class WindowLogger:
             "settings": {key: str(value) if isinstance(value, Path) else value
                          for key in ("dataset", "dataset_root", "patient_id", "segment_id",
                                      "max_windows", "max_segments", "window_seconds", "stride_seconds",
-                                     "eval_target", "debounce", "pre_onset_tolerance_windows", "llm_mode")
+                                     "eval_target", "debounce", "pre_onset_tolerance_windows", "llm_mode", "monitoring_profile")
                          if (value := getattr(args, key, None)) is not None},
             "llm_enabled": self._enabled, "model": profile.model,
             "temperature": profile.temperature, "max_tokens": profile.max_tokens,

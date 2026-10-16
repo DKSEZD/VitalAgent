@@ -40,6 +40,7 @@ from agent.proactive.intervention_decision import (
     InterventionResult,
     Modality,
     Urgency,
+    _merge_results,
     _notification_events,
     _urgency_rank,
 )
@@ -76,6 +77,7 @@ class ProactivePipeline:
         evidence_provider: Callable[[Any], dict[str, Any]] | None = None,
         af_confirmation_seconds: float = 0.0,
         notification_recovery_seconds: float = 0.0,
+        af_entry_score_threshold: float | None = None,
     ) -> None:
         self.signal_processor = (
             signal_processor
@@ -97,6 +99,15 @@ class ProactivePipeline:
         self.evidence_provider = evidence_provider
         self.af_confirmation_seconds = af_confirmation_seconds
         self.notification_recovery_seconds = notification_recovery_seconds
+        if af_entry_score_threshold is not None and (
+            not np.isfinite(af_entry_score_threshold) or not 0 <= af_entry_score_threshold <= 1
+            or evidence_provider is None or af_confirmation_seconds <= 0
+        ):
+            raise ValueError("Score-based AF screening requires evidence, a positive confirmation duration, and a threshold in [0, 1].")
+        self.af_entry_score_threshold = af_entry_score_threshold
+        self._af_entry_duration_s = 0.0
+        self._af_negative_duration_s = 0.0
+        self._af_confirmed = False
         self._recovery_durations: dict[str, float] = {}
         self._last_candidate_stream: tuple[str, str] | None = None
         self._last_candidate_end_s: float | None = None
@@ -151,6 +162,7 @@ class ProactivePipeline:
                 window.stream_offset_s, self._last_candidate_end_s, rtol=0, atol=1e-6,
             )
             if stream_changed or clock_gap:
+                self._reset_af_screening()
                 if stream_changed:
                     self.tracker = HealthStateTracker()
                     self._open_alert_events.clear()
@@ -203,8 +215,26 @@ class ProactivePipeline:
         #    judges, then merge their outputs.
         decision_outcome = self.decision.evaluate(state)
         merged = decision_outcome.final_result
+        screening = None
+        if self.af_entry_score_threshold is not None:
+            screening = self._update_af_screening(evidence, rhythm_class, window_duration_s)
+            # The same AF entry condition applies to rule-only and rule+LLM.
+            # Keep HR/other events even while AF confirmation is pending.
+            events = _notification_events(merged)
+            if not screening["intervene"]:
+                events.pop("af", None)
+                merged = replace(merged, intervene=bool(events), event_urgencies=events,
+                                 urgency=max(events.values(), key=_urgency_rank) if events else Urgency.NONE)
+            else:
+                merged = _merge_results(merged, InterventionResult(
+                    intervene=True, urgency=Urgency.LOW,
+                    reason="Fixed AF screening evidence confirmed; not a clinical diagnosis.",
+                    triggered_rules=["fixed_af_screening"], event_urgencies={"af": Urgency.LOW},
+                ))
         confirmation_pending = False
-        if self.af_confirmation_seconds > 0:
+        if screening is not None:
+            confirmation_pending = screening["status"] == "entry_pending"
+        elif self.af_confirmation_seconds > 0:
             events = _notification_events(merged)
             duration = state["short"].get("af_episode_duration_s")
             if "af" in events and (duration is None or duration < self.af_confirmation_seconds):
@@ -262,6 +292,7 @@ class ProactivePipeline:
             "alert_event_ids": {name: event.event_id for name, event in self._open_alert_events.items()},
             "notified_event_types": list(self._notified_event_types),
             "emission_reason": self._emission_reason,
+            **({"af_screening_layer": screening} if screening is not None else {}),
             **({"window_evidence": evidence,
                 "window_available_at_s": window.stream_offset_s + window_duration_s,
                 "af_confirmation_pending": confirmation_pending,
@@ -331,6 +362,44 @@ class ProactivePipeline:
     # ------------------------------------------------------------------
     # Notification identity; candidate mode can wait for valid recovery.
     # ------------------------------------------------------------------
+
+    def _reset_af_screening(self) -> None:
+        self._af_entry_duration_s = self._af_negative_duration_s = 0.0
+        self._af_confirmed = False
+
+    def _update_af_screening(self, evidence, rhythm_class, duration_s) -> dict[str, Any]:
+        """Frozen strict entry policy; raw detection and notification identity are separate."""
+        model = (evidence or {}).get("model") or {}
+        scores = (model.get("af_score"), model.get("afl_score"))
+        available = bool((evidence or {}).get("rhythm_available") and model.get("valid") is True)
+        available = available and all(isinstance(s, (int, float)) and np.isfinite(s) and 0 <= s <= 1 for s in scores)
+        ready = False
+        if not available:
+            self._reset_af_screening()
+            status = "input_unavailable"
+        elif rhythm_class != "AF" or max(scores) <= .5:
+            self._af_entry_duration_s = 0.0
+            self._af_negative_duration_s += duration_s
+            if self._af_negative_duration_s >= self.notification_recovery_seconds:
+                self._af_confirmed = False
+            status = "raw_nonpositive"
+        else:
+            self._af_negative_duration_s = 0.0
+            if self._af_confirmed:
+                ready = True
+                status = "confirmed_with_raw_support"
+            else:
+                self._af_entry_duration_s = (self._af_entry_duration_s + duration_s
+                                            if max(scores) >= self.af_entry_score_threshold else 0.0)
+                ready = self._af_entry_duration_s >= self.af_confirmation_seconds
+                self._af_confirmed = ready
+                status = "confirmed" if ready else "entry_pending"
+        return {"intervene": ready, "status": status, "confirmed": self._af_confirmed,
+                "entry_duration_s": self._af_entry_duration_s,
+                "negative_duration_s": self._af_negative_duration_s,
+                "entry_score_threshold": self.af_entry_score_threshold,
+                "confirmation_seconds": self.af_confirmation_seconds,
+                "event_urgencies": {"af": "low"} if ready else {}}
 
     def _should_emit_intervention(
         self, result: InterventionResult, *, judgement_valid: bool = True,

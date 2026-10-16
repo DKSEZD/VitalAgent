@@ -1,0 +1,365 @@
+{
+  "name": "camera_ready_v1",
+  "selection": "Development-selected strict high-entry screening; engineering scores, not calibrated probabilities. Selection frozen before final reruns.",
+  "detector": "ECGFounder single-lead AF/AFL union >0.5",
+  "checkpoint_sha256": "f863a38897fb49a27fec7e44008ea3c7bdbd29c77fa4a02ecbb8c56df4f37603",
+  "window_seconds": 10,
+  "stride_seconds": 10,
+  "max_windows": 500,
+  "max_segments": 1,
+  "entry_score_threshold": 0.9,
+  "confirmation_seconds": 30,
+  "recovery_seconds": 20,
+  "quality_hard_gate": false,
+  "cohorts": {
+    "icentia11k": [
+      {
+        "patient_id": "00012",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00069",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00992",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01182",
+        "segment_id": "01",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01612",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "02500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "03123",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "03500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "04309",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "04500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05413",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05526",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05769",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05790",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "06011",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "06500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "07500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08279",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08623",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08947",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "10500",
+        "segment_id": "00",
+        "expected_windows": 419
+      }
+    ],
+    "afppgecg": [
+      {
+        "patient_id": "001",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "002",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "003",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "004",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "005",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "006",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "007",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "008",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "009",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "010",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "011",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "012",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "013",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "014",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "015",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "016",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "017",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "018",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "019",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "020",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "021",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "022",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "023",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "024",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "025",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "026",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "027",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "029",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "030",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "031",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "032",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "033",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "034",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "035",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "036",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "037",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "038",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "039",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "040",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "041",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "042",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "043",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "044",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "045",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      }
+    ]
+  }
+}

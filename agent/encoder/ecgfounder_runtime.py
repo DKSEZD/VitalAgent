@@ -283,6 +283,20 @@ def infer_ecgfounder_window(
     return result
 
 
+def ecgfounder_rhythm_evidence(window: Any) -> dict[str, Any]:
+    """Camera-ready ECG evidence: native inference, AF/AFL union, no SQI veto."""
+    signal = np.asarray(window.signal, dtype=float)
+    mask = getattr(window, "sample_valid_mask", None)
+    hr_available = bool(signal.size == window.fs * 10 and np.all(np.isfinite(signal))
+                        and np.ptp(signal) > 0 and (mask is None or np.all(mask)))
+    prediction = infer_ecgfounder_window(window.signal, window.fs, sample_valid_mask=mask)
+    available = bool(hr_available and prediction["valid"])
+    label = ("AF" if max(prediction["af_score"], prediction["afl_score"]) > .5
+             else "NonAF") if available else "Unknown"
+    return {"source": "ecgfounder_camera_ready_native", "model": prediction,
+            "hr_available": hr_available, "rhythm_available": available, "rhythm_class": label}
+
+
 def ecgfounder_window_evidence(
     signal: np.ndarray, sampling_rate: int, *, sample_valid_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
