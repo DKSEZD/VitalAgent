@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -168,7 +169,11 @@ def run_multi_patient_evaluation(
     )
     output_dir = args.output_dir or Path("results/proactive")
     output_dir.mkdir(parents=True, exist_ok=True)
-    make_pipeline = pipeline_factory or (lambda: _make_pipeline(args.llm_mode, getattr(args, "monitoring_profile", "existing")))
+    if pipeline_factory is None:
+        from agent.evaluation.proactive.main import _make_pipeline
+
+        monitoring_profile = getattr(args, "monitoring_profile", "existing")
+        pipeline_factory = partial(_make_pipeline, args.llm_mode, monitoring_profile)
 
     csv_rows: list[dict[str, Any]] = []
     for patient in patients:
@@ -178,7 +183,7 @@ def run_multi_patient_evaluation(
             loader=loader,
             streamer=streamer,
             args=args,
-            pipeline_factory=make_pipeline,
+            pipeline_factory=pipeline_factory,
             output_dir=output_dir,
         )
         csv_rows.append(row)
@@ -190,7 +195,7 @@ def run_multi_patient_evaluation(
         writer.writerows(csv_rows)
     print(f"\nSummary CSV saved to {csv_path}")
     _print_multi_patient_table(csv_rows, args.eval_target)
-    return 0
+    return int(any(row.get("f1") == "ERROR" for row in csv_rows))
 
 
 def _normalise_multi_patient_entry(
@@ -371,19 +376,6 @@ def _patient_windows(
     segments = loader.get_patient_segments(patient.patient_id)
     segment_id = segments[0].segment_id if segments else ("ecg" if dataset == "afppgecg" else "00")
     return segment_id, windows
-
-
-def _make_pipeline(llm_mode: str):
-    from agent.proactive.pipeline import ProactivePipeline
-
-    if llm_mode == "env":
-        return ProactivePipeline()
-
-    from agent.proactive.llm_judge import ProactiveLLMJudge
-
-    return ProactivePipeline(
-        llm_judge=ProactiveLLMJudge(force_enabled=(llm_mode == "live"))
-    )
 
 
 def _af_sensitivity(window_records: list[dict[str, Any]]) -> tuple[float | None, float | None, int, int]:

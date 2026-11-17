@@ -890,7 +890,6 @@ def assess_signal_quality(
 
     # ===================== Component 1: NeuroKit2 quality =====================
     nk_score = None
-    nk_breakdown = {}
     try:
         quality_series = nk.ecg_quality(signal, sampling_rate=sr, method="zhao2018")
         counts = {}
@@ -902,7 +901,6 @@ def assess_signal_quality(
             excellent_frac = counts.get("Excellent", 0) / total
             acceptable_frac = counts.get("Barely Acceptable", 0) / total
             nk_score = round(excellent_frac + 0.5 * acceptable_frac, 3)
-            nk_breakdown = {k: round(v / total, 3) for k, v in counts.items()}
     except Exception as e:
         logger.warning("NeuroKit2 quality assessment failed: %s", e)
 
