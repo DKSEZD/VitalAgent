@@ -720,12 +720,30 @@ def _build_user_message(
             "model_valid": model.get("valid"), "af_score": model.get("af_score"),
             "afl_score": model.get("afl_score"),
         }
+        detection_note = ""
+        detection = evidence.get("af_detection_layer")
+        if isinstance(detection, dict):
+            payload["window_evidence"]["af_detection_layer"] = detection
+            detection_note = (
+                "Detector provenance: short_window.rhythm_class describes the fused raw result; "
+                "af_detection_layer reports the RR and ECGFounder evidence separately. In or mode, "
+                "OR means per-window evidence union before temporal confirmation. RR-positive evidence "
+                "can therefore yield AF when ECGFounder is negative or unavailable. Unknown evidence "
+                "is not negative evidence. When one branch is unavailable, use the available branch for raw and entry decisions; "
+                "only when both branches are unavailable is the fused result Unknown. "
+                "ECGFounder raw detection uses max(AF score, AFL score) > 0.5; "
+                "its entry evidence uses max(AF score, AFL score) >= 0.9. raw_positive and "
+                "entry_positive are separate unions; only consecutive entry-positive windows establish "
+                "the 30-second confirmation. The reported AF duration counts raw-positive windows "
+                "and does not by itself establish that confirmation.\n\n"
+            )
         return (
             "Evaluate the following window. Reply with the JSON decision object.\n"
             "Unavailable evidence is not a normal result. NonAF means this tool did not "
             "detect AF/AFL, not normal sinus rhythm. AF is coarse AF/AFL-positive evidence; "
             "the separate head scores do not constitute a diagnosis. AF duration counts consecutive usable "
             "positive windows. Scores and quality labels are not calibrated medical confidence.\n\n"
+            f"{detection_note}"
             f"{json.dumps(payload, indent=2)}"
         )
     return (

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 import numpy as np
 
 from agent.encoder import ECGSignalProcessor
+from agent.proactive.af_detection import build_af_detection
 from agent.proactive.intervention_decision import (
     InterventionDecision,
     InterventionResult,
@@ -78,6 +79,7 @@ class ProactivePipeline:
         af_confirmation_seconds: float = 0.0,
         notification_recovery_seconds: float = 0.0,
         af_entry_score_threshold: float | None = None,
+        af_detection_mode: str | None = None,
     ) -> None:
         self.signal_processor = (
             signal_processor
@@ -86,9 +88,19 @@ class ProactivePipeline:
         )
         self.tracker = HealthStateTracker()
         self.modality = modality
+        if af_detection_mode not in {None, "rr", "ecgfounder", "or"}:
+            raise ValueError("AF detection mode must be rr, ecgfounder, or or.")
+        if af_detection_mode in {"ecgfounder", "or"} and evidence_provider is None:
+            raise ValueError("ECGFounder detection requires an evidence provider.")
+        if af_detection_mode == "rr" and evidence_provider is not None:
+            raise ValueError("RR-only detection must not use a model evidence provider.")
+        if af_detection_mode is not None and (af_entry_score_threshold is None or af_confirmation_seconds <= 0):
+            raise ValueError("AF comparison requires a threshold and a positive confirmation duration.")
+        self.af_detection_mode = af_detection_mode
         self.decision = decision if decision is not None else InterventionDecision(
             modality=modality,
             llm_judge=llm_judge,
+            rules=() if af_detection_mode is not None else None,
         )
         self.enable_embedding = enable_embedding
         self.embedding_dim = embedding_dim
@@ -101,7 +113,7 @@ class ProactivePipeline:
         self.notification_recovery_seconds = notification_recovery_seconds
         if af_entry_score_threshold is not None and (
             not np.isfinite(af_entry_score_threshold) or not 0 <= af_entry_score_threshold <= 1
-            or evidence_provider is None or af_confirmation_seconds <= 0
+            or (evidence_provider is None and af_detection_mode != "rr") or af_confirmation_seconds <= 0
         ):
             raise ValueError("Score-based AF screening requires evidence, a positive confirmation duration, and a threshold in [0, 1].")
         self.af_entry_score_threshold = af_entry_score_threshold
@@ -145,7 +157,7 @@ class ProactivePipeline:
             )
             vitals_dict = vitals.to_dict()
         except Exception as exc:
-            if self.evidence_provider is None:
+            if self.evidence_provider is None and self.af_detection_mode is None:
                 raise
             logger.warning("Window vitals unavailable (%s).", type(exc).__name__)
             vitals_dict = {}
@@ -153,9 +165,11 @@ class ProactivePipeline:
         # 1b. Rhythm classification from RR intervals
         rr_intervals = vitals_dict.get("rr_intervals_ms")
         rhythm_class = classify_rhythm(rr_intervals)
+        rr_rhythm_class = rhythm_class
+        detection = None
         evidence = None
         availability = {}
-        if self.evidence_provider is not None:
+        if self.evidence_provider is not None or self.af_detection_mode is not None:
             key = (window.patient_id, window.segment_id)
             stream_changed = self._last_candidate_stream is not None and key != self._last_candidate_stream
             clock_gap = self._last_candidate_end_s is not None and not np.isclose(
@@ -173,16 +187,22 @@ class ProactivePipeline:
             self._last_candidate_stream = key
             self._last_candidate_end_s = window.stream_offset_s + float(window.n_samples) / float(window.fs)
             try:
-                evidence = dict(self.evidence_provider(window))
-                if any(type(evidence.get(name)) is not bool for name in ("hr_available", "rhythm_available")):
+                evidence = dict(self.evidence_provider(window)) if self.evidence_provider is not None else {}
+                if self.evidence_provider is not None and any(type(evidence.get(name)) is not bool for name in ("hr_available", "rhythm_available")):
                     raise ValueError("Candidate evidence must provide boolean availability.")
-                if evidence.get("rhythm_class") not in {"AF", "NonAF", "Unknown"}:
+                if self.evidence_provider is not None and evidence.get("rhythm_class") not in {"AF", "NonAF", "Unknown"}:
                     raise ValueError("Candidate evidence must provide a known rhythm class.")
-                evidence["rhythm_available"] = evidence["rhythm_available"] and evidence["rhythm_class"] != "Unknown"
+                if self.evidence_provider is not None:
+                    evidence["rhythm_available"] = evidence["rhythm_available"] and evidence["rhythm_class"] != "Unknown"
             except Exception as exc:
                 logger.warning("Window evidence unavailable (%s).", type(exc).__name__)
                 evidence = {"hr_available": False, "rhythm_available": False,
                             "rhythm_class": "Unknown", "error_type": type(exc).__name__}
+            if self.af_detection_mode is not None:
+                evidence, detection = build_af_detection(
+                    window, vitals_dict, rr_rhythm_class, evidence,
+                    mode=self.af_detection_mode, entry_score_threshold=self.af_entry_score_threshold,
+                )
             evidence["continuity_interrupted"] = bool(stream_changed or clock_gap)
             rhythm_class = evidence["rhythm_class"] if evidence["rhythm_available"] else "Unknown"
             availability = {name: evidence[name] for name in ("hr_available", "rhythm_available")}
@@ -215,9 +235,13 @@ class ProactivePipeline:
         #    judges, then merge their outputs.
         decision_outcome = self.decision.evaluate(state)
         merged = decision_outcome.final_result
+        if self.af_detection_mode is not None:
+            events = {name: urgency for name, urgency in _notification_events(merged).items() if name == "af"}
+            merged = replace(merged, intervene=bool(events), event_urgencies=events,
+                             urgency=events.get("af", Urgency.NONE))
         screening = None
         if self.af_entry_score_threshold is not None:
-            screening = self._update_af_screening(evidence, rhythm_class, window_duration_s)
+            screening = self._update_af_screening(evidence, rhythm_class, window_duration_s, detection)
             # The same AF entry condition applies to rule-only and rule+LLM.
             # Keep HR/other events even while AF confirmation is pending.
             events = _notification_events(merged)
@@ -292,6 +316,7 @@ class ProactivePipeline:
             "alert_event_ids": {name: event.event_id for name, event in self._open_alert_events.items()},
             "notified_event_types": list(self._notified_event_types),
             "emission_reason": self._emission_reason,
+            **({"af_detection_layer": detection} if detection is not None else {}),
             **({"af_screening_layer": screening} if screening is not None else {}),
             **({"window_evidence": evidence,
                 "window_available_at_s": window.stream_offset_s + window_duration_s,
@@ -367,17 +392,23 @@ class ProactivePipeline:
         self._af_entry_duration_s = self._af_negative_duration_s = 0.0
         self._af_confirmed = False
 
-    def _update_af_screening(self, evidence, rhythm_class, duration_s) -> dict[str, Any]:
+    def _update_af_screening(self, evidence, rhythm_class, duration_s, detection=None) -> dict[str, Any]:
         """Frozen strict entry policy; raw detection and notification identity are separate."""
         model = (evidence or {}).get("model") or {}
         scores = (model.get("af_score"), model.get("afl_score"))
         available = bool((evidence or {}).get("rhythm_available") and model.get("valid") is True)
         available = available and all(isinstance(s, (int, float)) and np.isfinite(s) and 0 <= s <= 1 for s in scores)
+        raw_positive = available and rhythm_class == "AF" and max(scores) > .5
+        entry_positive = available and max(scores) >= self.af_entry_score_threshold
+        if detection is not None:
+            available = detection["raw_positive"] is not None
+            raw_positive = detection["raw_positive"] is True
+            entry_positive = detection["entry_positive"] is True
         ready = False
         if not available:
             self._reset_af_screening()
             status = "input_unavailable"
-        elif rhythm_class != "AF" or max(scores) <= .5:
+        elif not raw_positive:
             self._af_entry_duration_s = 0.0
             self._af_negative_duration_s += duration_s
             if self._af_negative_duration_s >= self.notification_recovery_seconds:
@@ -390,7 +421,7 @@ class ProactivePipeline:
                 status = "confirmed_with_raw_support"
             else:
                 self._af_entry_duration_s = (self._af_entry_duration_s + duration_s
-                                            if max(scores) >= self.af_entry_score_threshold else 0.0)
+                                            if entry_positive else 0.0)
                 ready = self._af_entry_duration_s >= self.af_confirmation_seconds
                 self._af_confirmed = ready
                 status = "confirmed" if ready else "entry_pending"
@@ -474,5 +505,3 @@ def _judge_to_dict(decision: JudgeDecision) -> dict[str, Any]:
             for c in decision.cited_sections
         ],
     }
-
-

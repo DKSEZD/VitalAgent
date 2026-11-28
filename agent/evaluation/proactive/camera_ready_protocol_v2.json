@@ -1,0 +1,410 @@
+{
+  "name": "camera_ready_v2",
+  "revision": "2026-10-23_available_branch_fallback_final",
+  "selection": "AF-only four-group reevaluation on the frozen original cohort; thresholds retained, window-level OR before shared confirmation. Not an independent confirmation cohort.",
+  "detector": {
+    "rr": "Existing classify_rhythm RR features and thresholds; AF positive",
+    "ecgfounder": "Local single-lead AF/AFL union >0.5",
+    "or": "Per-window OR over available RR and ECGFounder branches; use the available branch when only one is valid; Unknown only when both are unavailable"
+  },
+  "checkpoint_sha256": "f863a38897fb49a27fec7e44008ea3c7bdbd29c77fa4a02ecbb8c56df4f37603",
+  "window_seconds": 10,
+  "stride_seconds": 10,
+  "max_windows": 500,
+  "max_segments": 1,
+  "entry_score_threshold": 0.9,
+  "confirmation_seconds": 30,
+  "recovery_seconds": 20,
+  "quality_hard_gate": false,
+  "cohorts": {
+    "icentia11k": [
+      {
+        "patient_id": "00012",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00069",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "00992",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01182",
+        "segment_id": "01",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "01612",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "02500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "03123",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "03500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "04309",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "04500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05413",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05526",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05769",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "05790",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "06011",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "06500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "07500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08279",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08500",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08623",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "08947",
+        "segment_id": "00",
+        "expected_windows": 419
+      },
+      {
+        "patient_id": "10500",
+        "segment_id": "00",
+        "expected_windows": 419
+      }
+    ],
+    "afppgecg": [
+      {
+        "patient_id": "001",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "002",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "003",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "004",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "005",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "006",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "007",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "008",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "009",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "010",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "011",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "012",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "013",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "014",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "015",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "016",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "017",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "018",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "019",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "020",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "021",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "022",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "023",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "024",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "025",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "026",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "027",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "029",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "030",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "031",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "032",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "033",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "034",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "035",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "036",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "037",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "038",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "039",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "040",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "041",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "042",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "043",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "044",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      },
+      {
+        "patient_id": "045",
+        "segment_id": "ecg",
+        "expected_windows": 500
+      }
+    ]
+  },
+  "groups": {
+    "rr": {
+      "mode": "rr",
+      "llm_enabled": false
+    },
+    "ecgfounder": {
+      "mode": "ecgfounder",
+      "llm_enabled": false
+    },
+    "rr-ecgfounder": {
+      "mode": "or",
+      "llm_enabled": false
+    },
+    "rr-ecgfounder-llm": {
+      "mode": "or",
+      "llm_enabled": true
+    }
+  },
+  "confirmation": {
+    "rr": "RR AF-positive window",
+    "ecgfounder": "Valid AF/AFL union score >=0.9",
+    "or": "Raw and high-entry evidence are each fused per window with OR; confirm after 3 consecutive entry-positive windows, allowing alternating support",
+    "unknown": "Fuse raw and entry evidence over available branches; a lone valid negative remains negative; both branches unavailable yields Unknown and breaks confirmation; no ground-truth resets",
+    "recovery": "20 seconds of valid negative evidence; unavailable input is not recovery"
+  },
+  "alert_scope": "AF notifications only; no extreme-heart-rate fallback; retain existing LLM role, notification deduplication and upgrades",
+  "metrics": {
+    "window_af_detection_accuracy": "Correct raw AF/non-AF windows / all GT-known windows; missing predictions count as errors",
+    "af_condition_coverage": "GT AF episodes with 3 consecutive entry-positive windows within episode / all GT AF episodes",
+    "alert_false_positive_rate": "GT non-AF windows with an actual AF notification / all GT non-AF windows",
+    "alert_false_negative_rate": "GT AF episodes with no actual AF notification / all GT AF episodes",
+    "unmatched_af_alerts_per_hour": "Actual AF notifications in GT non-AF windows / all GT-known monitored hours; optional supplementary metric"
+  },
+  "evaluation_conventions": {
+    "truth": "Existing AF/AFL mapping; Unknown excluded from evaluable denominators and listed separately",
+    "episodes": "Contiguous GT AF runs; retain short episodes; no reset of runtime from GT boundaries",
+    "notifications": "Assign notification to producing window; actual AF upgrade counts; no transfer of a prior episode notification; one episode hit and one FPR window maximum",
+    "aggregation": "Pool counts and durations, not per-patient percentages",
+    "legacy_reports": "Diagnostic only; official v2 metrics are metrics_summary.json"
+  }
+}

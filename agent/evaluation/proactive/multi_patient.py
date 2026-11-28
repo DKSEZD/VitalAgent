@@ -134,6 +134,7 @@ def run_multi_patient_evaluation(
     args: argparse.Namespace,
     *,
     pipeline_factory: Callable[[], Any] | None = None,
+    entries: Iterable[MultiPatientEntry] | None = None,
 ) -> int:
     from agent.data.streaming import ECGStreamer
 
@@ -156,7 +157,7 @@ def run_multi_patient_evaluation(
 
         loader = Icentia11kLoader(local_root=dataset_root)
 
-    patients = build_multi_patient_entries(
+    patients = list(entries) if entries is not None else build_multi_patient_entries(
         dataset=args.dataset,
         loader=loader,
         dataset_root=dataset_root,
