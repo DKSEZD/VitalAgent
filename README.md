@@ -1,8 +1,10 @@
 # VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data
 
-[**Paper**](https://arxiv.org/abs/2605.29483) | [**Benchmark Documentation**](agent/benchmarks/vitalbench/README.md)
+[**Project Page**](https://dksezd.github.io/VitalAgent/) | [**Paper**](https://arxiv.org/abs/2605.29483) | [**Benchmark Documentation**](agent/benchmarks/vitalbench/README.md)
 
 Official implementation of the paper *"VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data"*.
+
+Accepted at the [GenAI4Health Workshop @ NeurIPS 2026](https://genai4health.github.io/2026-NeurIPS/) (non-archival).
 
 **VitalAgent** is a tool-augmented ECG/PPG agent that operates directly on raw
 physiological signals for reactive health question answering and proactive
@@ -196,12 +198,15 @@ recordings are not redistributed by this repository.
 
 ```bibtex
 @misc{zhu2026vitalagenttoolaugmentedagentreactive,
-      title={VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data},
-      author={Di Zhu and Yu Yvonne Wu and Hong Jia and Aaqib Saeed and Vassilis Kostakos and Ting Dang},
-      year={2026},
-      eprint={2605.29483},
-      archivePrefix={arXiv},
-      primaryClass={cs.AI},
-      url={https://arxiv.org/abs/2605.29483},
+  title = {VitalAgent: A Tool-Augmented Agent for Reactive and Proactive
+           Physiological Monitoring over Wearable Health Data},
+  author = {Di Zhu and Yu Yvonne Wu and Hong Jia and Aaqib Saeed
+            and Vassilis Kostakos and Ting Dang},
+  year = {2026},
+  eprint = {2605.29483},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.AI},
+  url = {https://arxiv.org/abs/2605.29483},
+  note = {Accepted at the GenAI4Health Workshop @ NeurIPS 2026 (non-archival)}
 }
 ```
