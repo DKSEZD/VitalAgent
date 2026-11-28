@@ -117,7 +117,7 @@
         dynamic computation over raw signals. We further introduce
         <b>VitalBench</b>, a longitudinal physiological monitoring benchmark
         dataset comprising <b>1,862 QA pairs</b> for reactive question answering
-        and <b>90.2 hours</b> of continuous ECG/PPG recordings for proactive
+        and <b>90.2 hours</b> of continuous ECG recordings for proactive
         monitoring, covering cardiac, physical activity, and stress-related tasks.
         Experiments demonstrate that VitalAgent achieves <b>over 25% improvement</b>
         over prompt-based and ReAct baselines in reactive evaluation and supports
@@ -194,8 +194,6 @@
     <!-- ===================== RESULTS ===================== -->
     <section id="results" class="band">
       <h2>Results</h2>
-      <!-- Reactive table = paper Table 6, transcribed verbatim from author's LaTeX (incl. bold/underline) — confirmed.
-           VERIFY: proactive numbers below are from the arXiv fetch (Table 8) — confirm against final PDF. -->
       <h3 class="sub-h3">Reactive question answering</h3>
       <p class="demo-desc">
         Accuracy on the test split (635 Tier-A + 670 Tier-B). Under the
@@ -286,19 +284,27 @@
 
       <h3 class="sub-h3">Proactive monitoring</h3>
       <p class="demo-desc">
-        AF-onset monitoring over <b>90.2 hours</b> across <b>69 patients</b>.
+        ECG monitoring over <b>90.2 hours</b> across <b>69 patients</b> from
+        Icentia11k and the synchronized ECG channel of AF-PPG-ECG. Results below
+        are for <b>RR OR ECGFounder with the LLM judge</b> on the fixed cohort.
       </p>
       <div class="stat-row">
-        <div class="stat"><div class="stat-num">75.5<span>%</span></div><div class="stat-lab">AF detection sensitivity</div></div>
-        <div class="stat"><div class="stat-num">66.7<span>%</span></div><div class="stat-lab">balanced accuracy</div></div>
-        <div class="stat"><div class="stat-num">105<span>s</span></div><div class="stat-lab">alert latency</div></div>
-        <div class="stat"><div class="stat-num">2.95<span>/h</span></div><div class="stat-lab">false-alert rate</div></div>
+        <div class="stat"><div class="stat-num">79.115<span>%</span></div><div class="stat-lab">Window AF accuracy</div></div>
+        <div class="stat"><div class="stat-num">74.468<span>%</span></div><div class="stat-lab">Episode condition coverage</div></div>
+        <div class="stat"><div class="stat-num">1.144<span>%</span></div><div class="stat-lab">Window alert FPR</div></div>
+        <div class="stat"><div class="stat-num">68.085<span>%</span></div><div class="stat-lab">Episode alert FNR</div></div>
       </div>
       <p class="tab-note">
-        Adding the LLM judge substantially reduces median alert latency
-        (220&nbsp;s&nbsp;→&nbsp;105&nbsp;s), enabling earlier surfacing of potentially
-        relevant abnormality. Per-window AF rhythm classification achieves balanced
-        accuracy of 66.7% across both cohorts, with AF sensitivity of 75.5%.
+        Accuracy uses 29,495 windows with known reference labels; unavailable
+        predictions count as errors. Window alert FPR counts AF notifications in
+        27,708 non-AF windows; episode alert FNR counts AF episodes with no AF
+        notification. Condition coverage requires 30 seconds of consecutive entry
+        evidence within an AF episode. Episode metrics retain all 47 reference AF
+        episodes, including short episodes. Counts are pooled across both cohorts.
+        With and without the LLM judge, the OR configuration produces identical
+        detections, confirmations, and new alerts. Urgency upgrades increase
+        episode alert coverage from 12/47 to 15/47; first AF alert times are
+        identical for the 12 episodes alerted by both configurations.
       </p>
     </section>
 
@@ -390,6 +396,6 @@
     </p>
   </footer>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -261,9 +261,10 @@ function buildReplayCard(c) {
     if (Object.prototype.hasOwnProperty.call(t, "input") && Object.prototype.hasOwnProperty.call(t, "output")) {
       const details = el("details", "tool-io");
       const status = t.success === false ? "Failed call" : "Recorded call";
-      details.appendChild(el("summary", null, `${status} · full input / output${duration === null ? "" : ` · ${fmtDur(duration)}`}`));
-      const payloads = [["Input (actual arguments)", t.input], ["Tool output (unabridged)", t.output]];
-      if (Object.prototype.hasOwnProperty.call(t, "agent_visible_output")) payloads.push(["Agent-visible output (after evaluation filtering)", t.agent_visible_output]);
+      const pathsRedacted = Boolean(c.source?.path_redaction);
+      details.appendChild(el("summary", null, `${status} · ${pathsRedacted ? "input / output · paths redacted" : "full input / output"}${duration === null ? "" : ` · ${fmtDur(duration)}`}`));
+      const payloads = [["Input (actual arguments)", t.input], [pathsRedacted ? "Tool output (paths redacted)" : "Tool output (unabridged)", t.output]];
+      if (Object.prototype.hasOwnProperty.call(t, "agent_visible_output")) payloads.push([pathsRedacted ? "Agent-visible output (after evaluation filtering; paths redacted)" : "Agent-visible output (after evaluation filtering)", t.agent_visible_output]);
       for (const [label, value] of payloads) {
         details.appendChild(el("div", "tool-io-label", label));
         const content = el("pre", "tool-io-json");
@@ -463,7 +464,7 @@ function buildProactive(d) {
   headingText.appendChild(el("h4", "mon-title", "Inside an ECG monitoring run"));
   headingText.appendChild(el("div", "mon-record-id", esc(`${d.dataset || "ECG"} · record ${d.patient_id || "—"} · segment ${d.segment_id || "—"}`)));
   heading.appendChild(headingText);
-  const screeningName = ["rr-ecgfounder", "rr-ecgfounder-llm"].includes(source.screening_group) ? "RR + ECGFounder" : source.screening_model || "Recorded screening";
+  const screeningName = ["rr-ecgfounder", "rr-ecgfounder-llm"].includes(source.screening_group) ? "RR OR ECGFounder" : source.screening_model || "Recorded screening";
   const judgeMode = llmDisabled ? "LLM judge off" : llmEnabled ? "LLM judge on" : "saved outputs";
   heading.appendChild(el("span", "mon-mode", esc(`${screeningName} · ${judgeMode}`)));
   host.appendChild(heading);
@@ -710,6 +711,13 @@ function buildProactive(d) {
       }).filter(Boolean) : [];
       judgeCitations.textContent = citations.length ? `Recorded guideline sections: ${citations.join("; ")}` : Array.isArray(judge.cited_sections) ? "No guideline sections were cited." : "Guideline sections were not exported.";
     }
+    if (w.judge_cached === true && called) {
+      const origin = windows[w.judge_source_window_i];
+      judgeStatus.textContent = `Reused · ${judgeStatus.textContent}`;
+      judgeSummary.textContent = origin
+        ? `Cached judgment from ${time(origin.t)}–${time(origin.available_at_s)} reused for this window. Its text can refer to that earlier window and its monitoring history.`
+        : "The pipeline reused a cached judgment for this window. Its text can refer to earlier evidence.";
+    }
 
     const signal = w.signal || {};
     const samples = Array.isArray(signal.samples) ? signal.samples : [];
@@ -833,22 +841,34 @@ async function main() {
     return;
   }
 
-  const byId = {};
-  await Promise.all(index.cases.map(async (m) => {
-    try { byId[m.id] = await loadCase(m.file); } catch (e) { /* skip */ }
-  }));
-
   const order = [
     "reactive_icentia11k_af",
     "reactive_af_ppg_ecg_af",
     "reactive_ppg_dalia_hr_trend",
     "reactive_wesad_stress",
   ];
-  const cases = order.map((id) => byId[id]).filter(Boolean);
-  if (cases.length) buildDemoBoard(cases);
-
-  const proactive = byId["proactive_local_ecg"] || byId["proactive_af_onset"];
-  if (proactive) buildProactive(proactive);
+  async function loadReactive() {
+    const cases = await Promise.all(order.map(async (id) => {
+      const entry = index.cases.find((item) => item.id === id);
+      if (!entry) return null;
+      try { return await loadCase(entry.file); } catch (e) { return null; }
+    }));
+    const available = cases.filter(Boolean);
+    if (available.length) buildDemoBoard(available);
+    else document.getElementById("demo-board").textContent = "Could not load the recorded question-answering cases.";
+  }
+  async function loadProactive() {
+    for (const id of ["proactive_local_ecg", "proactive_af_onset"]) {
+      const entry = index.cases.find((item) => item.id === id);
+      if (!entry) continue;
+      try {
+        buildProactive(await loadCase(entry.file));
+        return;
+      } catch (e) { /* try the next recorded run */ }
+    }
+    document.getElementById("proactive").textContent = "Could not load the recorded monitoring run.";
+  }
+  await Promise.all([loadReactive(), loadProactive()]);
 }
 
 document.addEventListener("DOMContentLoaded", main);
