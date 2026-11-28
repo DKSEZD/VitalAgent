@@ -486,7 +486,7 @@ def test_predictions_schema_contains_routing_fields(tmp_path: Path) -> None:
     assert rc == 0
     record = json.loads((output_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert "expected_path" in record
-    assert record["evaluation_protocol"] == "supplement_v2"
+    assert record["evaluation_protocol"] == "extended"
     assert "actual_path" in record
     assert "actual_tools_called" in record
     assert "build_success" in record
@@ -628,7 +628,7 @@ def test_remaining_agent_ablation_conditions_dry_run_write_records(tmp_path: Pat
     assert "api_key" not in json.dumps(eval_payload["resolved_config"])
 
 
-def test_paper_v1_no_planner_dry_run_records_frozen_protocol(tmp_path: Path) -> None:
+def test_baseline_no_planner_dry_run_records_frozen_protocol(tmp_path: Path) -> None:
     sample = make_sample()
     qa_path = tmp_path / "qa.jsonl"
     states_path = tmp_path / "states.jsonl"
@@ -652,9 +652,9 @@ def test_paper_v1_no_planner_dry_run_records_frozen_protocol(tmp_path: Path) -> 
             "--max-samples",
             "1",
             "--evaluation-protocol",
-            "paper_v1",
+            "baseline",
             "--conditions",
-            "agent_no_planner_paper_v1",
+            "agent_no_planner_baseline",
             "--output-dir",
             str(output_dir),
             "--dry-run",
@@ -666,14 +666,14 @@ def test_paper_v1_no_planner_dry_run_records_frozen_protocol(tmp_path: Path) -> 
     prediction = json.loads(
         (output_dir / "predictions.jsonl").read_text(encoding="utf-8")
     )
-    assert prediction["condition"] == "agent_no_planner_paper_v1"
-    assert prediction["evaluation_protocol"] == "paper_v1"
-    assert prediction["agent_no_planner_implementation"] == "paper_v1"
+    assert prediction["condition"] == "agent_no_planner_baseline"
+    assert prediction["evaluation_protocol"] == "baseline"
+    assert prediction["agent_no_planner_implementation"] == "baseline"
     trace = json.loads((output_dir / "agent_traces.jsonl").read_text(encoding="utf-8"))
-    assert trace["evaluation_protocol"] == "paper_v1"
+    assert trace["evaluation_protocol"] == "baseline"
     eval_payload = json.loads((output_dir / "eval.json").read_text(encoding="utf-8"))
-    assert eval_payload["evaluation_protocol"] == "paper_v1"
-    assert eval_payload["evaluation_protocol_source"] == "paper_v1_frozen"
+    assert eval_payload["evaluation_protocol"] == "baseline"
+    assert eval_payload["evaluation_protocol_source"] == "baseline_frozen"
 
 
 @pytest.mark.parametrize(
@@ -684,29 +684,29 @@ def test_paper_v1_no_planner_dry_run_records_frozen_protocol(tmp_path: Path) -> 
         ["agent_all_tools"],
     ],
 )
-def test_paper_v1_rejects_extended_tool_strategy_conditions(conditions) -> None:
+def test_baseline_rejects_extended_tool_strategy_conditions(conditions) -> None:
     with pytest.raises(SystemExit):
         eval_mod.main(
             [
                 "--evaluation-protocol",
-                "paper_v1",
+                "baseline",
                 "--conditions",
                 *conditions,
             ]
         )
 
 
-def test_supplement_v2_rejects_paper_v1_no_planner_condition() -> None:
+def test_extended_rejects_baseline_no_planner_condition() -> None:
     with pytest.raises(SystemExit):
-        eval_mod.main(["--conditions", "agent_no_planner_paper_v1"])
+        eval_mod.main(["--conditions", "agent_no_planner_baseline"])
 
 
-def test_paper_v1_rejects_perturbation() -> None:
+def test_baseline_rejects_perturbation() -> None:
     with pytest.raises(SystemExit):
         eval_mod.main(
             [
                 "--evaluation-protocol",
-                "paper_v1",
+                "baseline",
                 "--conditions",
                 "agent",
                 "--perturb-rate",

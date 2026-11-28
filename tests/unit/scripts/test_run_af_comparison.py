@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.analysis import run_camera_ready_v2 as batch
+from scripts.analysis import run_af_comparison as batch
 
 
 @pytest.fixture
@@ -252,7 +252,7 @@ def test_full_fake_batch_runs_eight_isolated_commands_and_status_is_read_only(mo
 
     def execute(command, log):
         calls.append(command)
-        assert command[1:3] == ["-m", "agent.evaluation.proactive.camera_ready_v2"]
+        assert command[1:3] == ["-m", "agent.evaluation.proactive.af_comparison"]
         log.write_text("test output")
         if "--preflight-only" not in command:
             dataset = command[command.index("--dataset") + 1]

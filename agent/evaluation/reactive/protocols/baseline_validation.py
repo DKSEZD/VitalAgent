@@ -1,12 +1,12 @@
-"""Frozen validation configuration used by the submitted paper protocol."""
+"""Frozen validation configuration for the baseline evaluation protocol."""
 
 from __future__ import annotations
 
 from agent.reactive.validation import ValidationGate
 
 
-class PaperV1ValidationGate(ValidationGate):
-    """ValidationGate with the exact frozen ``paper_v1`` tool configuration."""
+class BaselineValidationGate(ValidationGate):
+    """ValidationGate with the exact frozen ``baseline`` tool configuration."""
 
     REQUIRED_FIELDS: dict[str, list[str]] = {
         "get_ecg_description": ["description"],

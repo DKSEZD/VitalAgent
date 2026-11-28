@@ -1,4 +1,4 @@
-"""Window-level AF evidence for the four-group camera-ready comparison."""
+"""Window-level AF evidence for the four-group AF comparison."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def build_af_detection(
         "ecg_entry_positive": ecg_entry_positive,
     }
     evidence.update(
-        source=f"camera_ready_v2_{mode}",
+        source=f"af_detection_{mode}",
         af_detection_layer=detection,
         hr_available=hr_available,
         rhythm_available=raw_positive is not None,

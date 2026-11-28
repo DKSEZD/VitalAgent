@@ -1,6 +1,6 @@
-"""Frozen no-planner implementation used for the submitted paper results.
+"""Frozen no-planner implementation for the baseline evaluation protocol.
 
-This module intentionally preserves the frozen ``paper_v1`` implementation:
+This module intentionally preserves the frozen ``baseline`` implementation:
 random tools are drawn from the supplied global pool and the LLM fills arguments
 with one call per selected tool. Extended-protocol batching, applicable-pool filtering,
 and canonical locator overrides must not be added here.
@@ -55,8 +55,8 @@ def _safe_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
-class PaperV1NoPlannerPlanner:
-    """Planner-compatible frozen paper-v1 random-tool ablation."""
+class BaselineNoPlannerPlanner:
+    """Planner-compatible frozen baseline random-tool ablation."""
 
     def __init__(
         self,
@@ -89,7 +89,7 @@ class PaperV1NoPlannerPlanner:
         active_record_id: str | None = None,
         extra_context: str = "",
     ) -> tuple[Plan, dict[str, int]]:
-        """Return the submitted-paper random-tool plan."""
+        """Return the frozen baseline random-tool plan."""
 
         if self.tool_pool_names is not None:
             import agent.tools.registry as registry_mod
@@ -103,7 +103,7 @@ class PaperV1NoPlannerPlanner:
             tools = [_compact_tool_info(tool) for tool in planner_mod.list_tools()]
         tools = sorted(tools, key=lambda item: str(item.get("name")))
         if not tools:
-            logger.warning("PaperV1NoPlannerPlanner found no allowed tools")
+            logger.warning("BaselineNoPlannerPlanner found no allowed tools")
             return (
                 Plan(
                     intent=IntentType.STATUS_QUERY,
@@ -161,7 +161,7 @@ class PaperV1NoPlannerPlanner:
         issues: list[str],
         user_query: str,
     ) -> tuple[Plan, dict[str, int]]:
-        """Return the previous plan; the paper-v1 runner disables retries."""
+        """Return the previous plan; the baseline runner disables retries."""
 
         return previous_plan, zero_usage()
 
@@ -190,7 +190,7 @@ class PaperV1NoPlannerPlanner:
             payload = json.loads(extract_json_object_text(result.text))
         except Exception:
             logger.warning(
-                "PaperV1NoPlannerPlanner could not parse tool args JSON for %s: %r",
+                "BaselineNoPlannerPlanner could not parse tool args JSON for %s: %r",
                 tool.get("name"),
                 result.text,
             )

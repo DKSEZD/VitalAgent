@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from agent.evaluation.reactive.protocols import (
-    PaperV1NoPlannerPlanner,
-    PaperV1ValidationGate,
+    BaselineNoPlannerPlanner,
+    BaselineValidationGate,
 )
 from agent.reactive.validation import ValidationGate
 
@@ -32,7 +32,7 @@ class FakeLLMService:
         )()
 
 
-def test_paper_v1_no_planner_preserves_global_pool_and_per_tool_calls(
+def test_baseline_no_planner_preserves_global_pool_and_per_tool_calls(
     monkeypatch,
 ) -> None:
     tools = [
@@ -50,10 +50,10 @@ def test_paper_v1_no_planner_preserves_global_pool_and_per_tool_calls(
     monkeypatch.setattr("agent.reactive.planner.list_tools", lambda: tools[:1])
     monkeypatch.setattr("agent.tools.registry.list_tools", lambda: tools)
     service = FakeLLMService()
-    planner = PaperV1NoPlannerPlanner(
+    planner = BaselineNoPlannerPlanner(
         llm_service=service,
         seed=42,
-        sample_key="paper-v1",
+        sample_key="baseline",
         tool_count=2,
         tool_pool_names={tool["name"] for tool in tools},
     )
@@ -70,14 +70,14 @@ def test_paper_v1_no_planner_preserves_global_pool_and_per_tool_calls(
     assert usage["total_tokens"] == 10
 
 
-def test_paper_v1_validation_constants_are_frozen_before_raw_tool_additions() -> None:
+def test_baseline_validation_constants_are_frozen_before_raw_tool_additions() -> None:
     extended_protocol_tools = {
         "analyze_icentia11k_ecg_window_signal",
         "analyze_ppg_dalia_window_signal",
         "analyze_wesad_window_signal",
     }
 
-    assert extended_protocol_tools.isdisjoint(PaperV1ValidationGate.REQUIRED_FIELDS)
-    assert extended_protocol_tools.isdisjoint(PaperV1ValidationGate.CRITICAL_TOOLS)
+    assert extended_protocol_tools.isdisjoint(BaselineValidationGate.REQUIRED_FIELDS)
+    assert extended_protocol_tools.isdisjoint(BaselineValidationGate.CRITICAL_TOOLS)
     assert extended_protocol_tools <= ValidationGate.REQUIRED_FIELDS.keys()
     assert extended_protocol_tools <= ValidationGate.CRITICAL_TOOLS

@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from agent.evaluation.proactive import camera_ready_v2 as runner
+from agent.evaluation.proactive import af_comparison as runner
 from agent.evaluation.proactive.multi_patient import MultiPatientEntry
 
 
@@ -49,8 +49,8 @@ def _write_logs(directory: Path, mode: str = "rr", llm_enabled: bool = False):
     return path, records
 
 
-def test_v2_retains_original_cohort_and_fixed_settings(protocol):
-    old = json.loads(runner.PROTOCOL_PATH.with_name("camera_ready_protocol.json").read_text())
+def test_comparison_uses_screening_cohort_and_fixed_settings(protocol):
+    old = json.loads(runner.PROTOCOL_PATH.with_name("af_screening_protocol.json").read_text())
     assert protocol["cohorts"] == old["cohorts"]
     assert sum(len(entries) for entries in protocol["cohorts"].values()) == 69
     for setting in (
@@ -116,7 +116,7 @@ def test_preflight_rejects_occupied_output_before_loading_models(monkeypatch, tm
     output.mkdir()
     (output / "existing.json").write_text("original")
     monkeypatch.setattr(runner, "_preflight_model", lambda *_: pytest.fail("Must not load model"))
-    monkeypatch.setattr(sys, "argv", ["camera_ready_v2", "--group", "ecgfounder",
+    monkeypatch.setattr(sys, "argv", ["af_comparison", "--group", "ecgfounder",
         "--dataset-root", str(tmp_path), "--output-dir", str(output), "--preflight-only"])
     with pytest.raises(SystemExit) as error:
         runner.main()
@@ -276,7 +276,7 @@ def test_smoke_writes_distinct_metrics_and_never_claims_full_cohort(monkeypatch,
         _write_logs(args.output_dir)
 
     monkeypatch.setattr(runner, "run_multi_patient_evaluation", evaluate)
-    monkeypatch.setattr(sys, "argv", ["camera_ready_v2", "--group", "rr", "--patient-id", "00012",
+    monkeypatch.setattr(sys, "argv", ["af_comparison", "--group", "rr", "--patient-id", "00012",
         "--max-windows", "3", "--dataset-root", str(tmp_path), "--output-dir", str(output)])
     assert runner.main() == 0
     assert captured["entries"] == frozen
@@ -284,7 +284,7 @@ def test_smoke_writes_distinct_metrics_and_never_claims_full_cohort(monkeypatch,
     completion = json.loads((output / "completion.json").read_text())
     assert plan["run_scope"] == completion["run_scope"] == "bounded_smoke"
     assert completion["complete"] and completion["windows"] == 3
-    assert "agent/evaluation/proactive/camera_ready_protocol_v2.json" in plan["source_hashes"]
+    assert "agent/evaluation/proactive/af_comparison_protocol.json" in plan["source_hashes"]
     for guideline in ("af_2023", "brady_2018", "svt_2015"):
         path = runner.REPO / f"agent/proactive/guidelines/summaries/{guideline}.md"
         assert plan["source_hashes"][str(path.relative_to(runner.REPO))] == runner._sha256(path)

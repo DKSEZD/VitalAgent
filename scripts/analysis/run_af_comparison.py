@@ -19,10 +19,10 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-summarize_camera_ready_logs = import_module(
-    "agent.evaluation.proactive.camera_ready_metrics",
-).summarize_camera_ready_logs
-runner = import_module("agent.evaluation.proactive.camera_ready_v2")
+summarize_af_logs = import_module(
+    "agent.evaluation.proactive.af_metrics",
+).summarize_af_logs
+runner = import_module("agent.evaluation.proactive.af_comparison")
 GROUPS, PROTOCOL_PATH = runner.GROUPS, runner.PROTOCOL_PATH
 
 DATASETS = ("icentia11k", "afppgecg")
@@ -64,7 +64,7 @@ def _assert_snapshot(snapshot: dict[str, str]) -> None:
 
 def _command(dataset: str, root: Path, group: str, output: Path, *, preflight: bool = False) -> list[str]:
     command = [
-        sys.executable, "-m", "agent.evaluation.proactive.camera_ready_v2",
+        sys.executable, "-m", "agent.evaluation.proactive.af_comparison",
         "--dataset", dataset, "--dataset-root", str(root), "--group", group,
         "--output-dir", str(output), "--max-windows", "500",
         "--window-seconds", "10", "--stride-seconds", "10",
@@ -187,7 +187,7 @@ def _fraction(numerator: int | float, denominator: int | float) -> str:
 
 def _results_markdown(summary: dict[str, Any]) -> str:
     lines = [
-        "# Camera-ready v2: full original-cohort reevaluation", "",
+        "# AF comparison: full original-cohort reevaluation", "",
         "All four groups completed both frozen dataset cohorts. Rates pool counts across datasets.",
         "This is a reevaluation of the original cohort, not independent confirmation.", "",
         "| Configuration | Window AF accuracy | Episode condition coverage | Window alert FPR | Episode alert FNR | Candidate unmatched AF alerts/h |",
@@ -261,7 +261,7 @@ def summarize_batch(output: Path, protocol: dict[str, Any], snapshot: dict[str, 
     groups = {}
     for group in GROUPS:
         logs = sorted((output / group).glob("*/legacy_diagnostics/*.windows.jsonl"))
-        summary = summarize_camera_ready_logs(logs, confirmation_seconds=protocol["confirmation_seconds"])
+        summary = summarize_af_logs(logs, confirmation_seconds=protocol["confirmation_seconds"])
         if (set(summary["per_dataset"]) != set(DATASETS)
                 or summary["configuration_modes"] != [protocol["groups"][group]["mode"]]
                 or summary["llm_enabled"] is not protocol["groups"][group]["llm_enabled"]):

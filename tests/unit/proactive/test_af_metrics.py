@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from agent.evaluation.proactive.camera_ready_metrics import summarize_camera_ready_logs
+from agent.evaluation.proactive.af_metrics import summarize_af_logs
 
 
 def _window(
@@ -54,7 +54,7 @@ def test_fixed_window_denominators_and_actual_af_notifications(tmp_path):
         _window(8, "AF", emitted=False, notified=["af"]),
         _window(9, "N", False, False, emitted=True, notified=["tachycardia"]),
     ]
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
     counts, metrics = summary["counts"], summary["metrics"]
     assert counts["known_gt_windows"] == 9
     assert counts["gt_non_af_windows"] == 4
@@ -90,7 +90,7 @@ def test_episode_boundaries_suppression_upgrade_and_last_window(tmp_path):
         _window(11, "AF", emitted=True, notified=["af"]),
     ]
     windows[6]["emission_reason"] = "escalation"
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
     counts = summary["counts"]
     assert counts["af_episodes"] == counts["condition_covered_af_episodes"] == 3
     assert counts["alerted_af_episodes"] == 2
@@ -115,7 +115,7 @@ def test_confirmation_cannot_borrow_across_boundaries(tmp_path, boundary):
         windows[2]["window_evidence"]["continuity_interrupted"] = True
     else:
         windows[2]["segment_id"] = windows[3]["segment_id"] = "second"
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
     assert summary["counts"]["af_episodes"] == 2
     assert summary["counts"]["condition_covered_af_episodes"] == 0
     assert summary["counts"]["short_af_episodes"] == 2
@@ -126,7 +126,7 @@ def test_unknown_predictions_break_confirmation_but_not_gt_episode(tmp_path):
         _window(0, "AF"), _window(1, "AF"), _window(2, "AF", None, None),
         _window(3, "AF"), _window(4, "AF"),
     ]
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
     assert summary["counts"]["af_episodes"] == 1
     assert summary["counts"]["condition_covered_af_episodes"] == 0
     assert summary["metrics"]["window_af_detection_accuracy"] == pytest.approx(4 / 5)
@@ -134,7 +134,7 @@ def test_unknown_predictions_break_confirmation_but_not_gt_episode(tmp_path):
 
 def test_condition_uses_entry_positive_not_raw_detection_or_notified_state(tmp_path):
     windows = [_window(index, "AF", entry=False) for index in range(3)]
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", windows))
     assert summary["metrics"]["window_af_detection_accuracy"] == 1.0
     assert summary["metrics"]["af_condition_coverage"] == 0.0
     assert summary["metrics"]["alert_false_negative_rate"] == 1.0
@@ -149,7 +149,7 @@ def test_micro_aggregation_preserves_dataset_and_stream_counts(tmp_path):
     first_records = [json.loads(line) for line in first.read_text().splitlines()]
     first_records[1]["af_detection_layer"].update(raw_positive=False, entry_positive=False)
     first.write_text("".join(json.dumps(record) + "\n" for record in first_records))
-    summary = summarize_camera_ready_logs([first, second])
+    summary = summarize_af_logs([first, second])
     assert summary["metrics"]["window_af_detection_accuracy"] == pytest.approx(0.9)
     assert summary["per_dataset"]["small"]["metrics"]["window_af_detection_accuracy"] == 0.0
     assert summary["per_dataset"]["large"]["metrics"]["window_af_detection_accuracy"] == 1.0
@@ -159,7 +159,7 @@ def test_micro_aggregation_preserves_dataset_and_stream_counts(tmp_path):
 @pytest.mark.parametrize("truth", ["Unknown", "AF", "N"])
 def test_empty_denominators_are_none_without_rewarding_silence(tmp_path, truth):
     window = _window(0, truth, None, None)
-    summary = summarize_camera_ready_logs(_write_log(tmp_path / "test.windows.jsonl", [window]))
+    summary = summarize_af_logs(_write_log(tmp_path / "test.windows.jsonl", [window]))
     metrics = summary["metrics"]
     if truth == "Unknown":
         assert all(value is None for value in metrics.values())
@@ -219,28 +219,28 @@ def test_incomplete_or_ambiguous_logs_are_rejected(tmp_path, damage, error):
         records[2]["af_detection_layer"]["mode"] = "rr"
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
     with pytest.raises(ValueError, match=error):
-        summarize_camera_ready_logs(path)
+        summarize_af_logs(path)
 
 
 def test_repeated_files_streams_and_mixed_llm_runs_are_rejected(tmp_path):
     first = _write_log(tmp_path / "first.windows.jsonl", [_window(0, "AF")])
     second = _write_log(tmp_path / "second.windows.jsonl", [_window(0, "AF")])
     with pytest.raises(ValueError, match="Duplicate window log paths"):
-        summarize_camera_ready_logs([first, first])
+        summarize_af_logs([first, first])
     with pytest.raises(ValueError, match="stream occurs in multiple logs"):
-        summarize_camera_ready_logs([first, second])
+        summarize_af_logs([first, second])
     _write_log(second, [_window(0, "AF", patient="second")], llm_enabled=True)
     with pytest.raises(ValueError, match="one detection mode and LLM setting"):
-        summarize_camera_ready_logs([first, second])
+        summarize_af_logs([first, second])
 
 
 def test_cli_writes_same_official_summary(tmp_path):
     path = _write_log(tmp_path / "test.windows.jsonl", [_window(0, "N", False, False)])
     output = tmp_path / "report" / "summary.json"
     result = subprocess.run(
-        [sys.executable, "-m", "agent.evaluation.proactive.camera_ready_metrics",
+        [sys.executable, "-m", "agent.evaluation.proactive.af_metrics",
          "--log-dir", str(tmp_path), "--output", str(output)],
         capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(output.read_text()) == summarize_camera_ready_logs(path)
+    assert json.loads(output.read_text()) == summarize_af_logs(path)

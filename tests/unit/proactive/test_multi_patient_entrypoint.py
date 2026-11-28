@@ -9,7 +9,7 @@ from agent.evaluation.proactive import main as cli
 from agent.evaluation.proactive import multi_patient
 
 
-@pytest.mark.parametrize("profile", ["existing", "camera-ready"])
+@pytest.mark.parametrize("profile", ["existing", "af-screening"])
 def test_cli_output_directory_uses_shared_pipeline_factory(monkeypatch, tmp_path, profile):
     output = tmp_path / "output"
     monkeypatch.setattr(sys, "argv", [
@@ -32,7 +32,7 @@ def test_cli_output_directory_uses_shared_pipeline_factory(monkeypatch, tmp_path
     assert cli.main() == 0
     assert len(pipelines) == 1
     assert pipelines[0].decision.llm_judge.enabled is False
-    assert (pipelines[0].evidence_provider is not None) == (profile == "camera-ready")
+    assert (pipelines[0].evidence_provider is not None) == (profile == "af-screening")
     with (output / "multi_patient_summary.csv").open() as handle:
         rows = list(csv.DictReader(handle))
     assert len(rows) == 1

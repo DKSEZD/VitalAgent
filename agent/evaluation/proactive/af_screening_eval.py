@@ -14,7 +14,7 @@ from agent.evaluation.proactive.multi_patient import build_multi_patient_entries
 import agent.evaluation.proactive.multi_patient as multi_patient_module
 
 REPO = Path(__file__).resolve().parents[3]
-PROTOCOL_PATH = Path(__file__).with_name("camera_ready_protocol.json")
+PROTOCOL_PATH = Path(__file__).with_name("af_screening_protocol.json")
 
 
 def main() -> int:
@@ -69,9 +69,9 @@ def main() -> int:
             if loader.get_patient_segments(patient.patient_id)[0].segment_id != segment:
                 parser.error(f"Unexpected AFPPGECG segment for {patient.patient_id}")
             frozen_patients.append(patient)
-    profile = "existing" if args.group == "reference" else "camera-ready"
+    profile = "existing" if args.group == "reference" else "af-screening"
     args.monitoring_profile = profile
-    if profile == "camera-ready":
+    if profile == "af-screening":
         from agent.encoder.ecgfounder_runtime import ecgfounder_checkpoint_1lead_path, load_ecgfounder_runtime
         weight = ecgfounder_checkpoint_1lead_path()
         if not weight.is_file() or hashlib.sha256(weight.read_bytes()).hexdigest() != protocol["checkpoint_sha256"]:
@@ -132,9 +132,9 @@ def main() -> int:
         attempts += sum(r["judge_layer"]["attempt_count"] for r in rows)
         failed_eligible_windows += sum(r["gate_eligible"] and not r["judge_layer"]["valid"] for r in rows)
         cached_windows += sum(r["judge_layer_cached"] for r in rows)
-        if profile == "camera-ready" and any("af_screening_layer" not in r or not r.get("window_evidence", {}).get("model") for r in rows):
+        if profile == "af-screening" and any("af_screening_layer" not in r or not r.get("window_evidence", {}).get("model") for r in rows):
             failures.append(path.name+":missing_model_or_screening")
-        if profile == "camera-ready":
+        if profile == "af-screening":
             expected_input_errors = {"flat_signal", "nonfinite_signal", "known_missing_samples",
                                      "expected_complete_10_second_window", "invalid_preprocessed_signal"}
             for row in rows:

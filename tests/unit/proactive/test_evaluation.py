@@ -215,12 +215,12 @@ def test_parser_does_not_default_to_single_patient_or_window_limit() -> None:
     assert args.monitoring_profile == "existing"
 
 
-def test_camera_ready_profile_uses_same_fixed_screening_with_optional_llm():
+def test_af_screening_profile_uses_same_fixed_screening_with_optional_llm():
     from agent.evaluation.proactive.main import _make_pipeline
     from agent.encoder.ecgfounder_runtime import ecgfounder_rhythm_evidence
 
     for mode, enabled in [("disabled", False), ("live", True)]:
-        pipeline = _make_pipeline(mode, "camera-ready")
+        pipeline = _make_pipeline(mode, "af-screening")
         assert pipeline.evidence_provider is ecgfounder_rhythm_evidence
         assert pipeline.af_entry_score_threshold == .9
         assert pipeline.af_confirmation_seconds == 30
@@ -228,11 +228,11 @@ def test_camera_ready_profile_uses_same_fixed_screening_with_optional_llm():
         assert pipeline.decision.llm_judge.enabled is enabled
 
 
-def test_camera_ready_runner_requires_explicit_live_mode(monkeypatch, tmp_path, capsys):
+def test_af_screening_runner_requires_explicit_live_mode(monkeypatch, tmp_path, capsys):
     import sys
-    from agent.evaluation.proactive.camera_ready import main
+    from agent.evaluation.proactive.af_screening_eval import main
 
-    monkeypatch.setattr(sys, "argv", ["camera_ready", "--group", "llm", "--dataset-root", str(tmp_path),
+    monkeypatch.setattr(sys, "argv", ["af_screening_eval", "--group", "llm", "--dataset-root", str(tmp_path),
                                       "--output-dir", str(tmp_path / "out")])
     with pytest.raises(SystemExit) as exc:
         main()
@@ -240,10 +240,10 @@ def test_camera_ready_runner_requires_explicit_live_mode(monkeypatch, tmp_path, 
     assert "requires explicit --llm-mode live" in capsys.readouterr().err
 
 
-def test_camera_ready_reference_runner_pins_segment_and_checks_completion(monkeypatch, tmp_path):
+def test_af_screening_reference_runner_pins_segment_and_checks_completion(monkeypatch, tmp_path):
     import json
     import sys
-    from agent.evaluation.proactive import camera_ready as runner
+    from agent.evaluation.proactive import af_screening_eval as runner
     import agent.data.icentia11k_loader as loaders
 
     record = tmp_path / "fake_record"
@@ -266,7 +266,7 @@ def test_camera_ready_reference_runner_pins_segment_and_checks_completion(monkey
         rows.append({"record_type": "run_complete"})
         (out / "00012.windows.jsonl").write_text("\n".join(map(json.dumps, rows))+"\n")
     monkeypatch.setattr(runner, "run_multi_patient_evaluation", evaluate)
-    monkeypatch.setattr(sys, "argv", ["camera_ready", "--group", "reference", "--patient-id", "00012",
+    monkeypatch.setattr(sys, "argv", ["af_screening_eval", "--group", "reference", "--patient-id", "00012",
         "--max-windows", "3", "--dataset-root", str(tmp_path), "--output-dir", str(out)])
     assert runner.main() == 0
     completed = json.loads((out / "completion.json").read_text())

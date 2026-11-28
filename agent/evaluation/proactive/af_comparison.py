@@ -22,7 +22,7 @@ from agent.evaluation.proactive.multi_patient import (
 )
 
 REPO = Path(__file__).resolve().parents[3]
-PROTOCOL_PATH = Path(__file__).with_name("camera_ready_protocol_v2.json")
+PROTOCOL_PATH = Path(__file__).with_name("af_comparison_protocol.json")
 GROUPS = ("rr", "ecgfounder", "rr-ecgfounder", "rr-ecgfounder-llm")
 EXPECTED_INPUT_ERRORS = {
     "flat_signal", "nonfinite_signal", "known_missing_samples",
@@ -43,7 +43,7 @@ def make_pipeline(group: str, protocol: dict[str, Any], llm_mode: str = "disable
     from agent.proactive.pipeline import ProactivePipeline
 
     if group not in GROUPS:
-        raise ValueError(f"Unknown camera-ready v2 group: {group}")
+        raise ValueError(f"Unknown AF comparison group: {group}")
     settings = protocol["groups"][group]
     if llm_mode != ("live" if settings["llm_enabled"] else "disabled"):
         raise ValueError("Only the LLM group uses explicit live mode; all other groups require disabled.")
@@ -284,12 +284,12 @@ def main() -> int:
         "ecgfounder": model, "role": "original_cohort_reevaluation_not_independent_confirmation",
         "run_scope": scope, "full_original_cohort_requires": "Both dataset cohorts completed for the same group",
         "settings": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
-        "metric_note": "Official v2 results: metrics_summary.json; legacy_diagnostics reports are not v2 metrics.",
+        "metric_note": "AF comparison metrics: metrics_summary.json; legacy_diagnostics contains replay diagnostics.",
         "source_hashes": {str(path.relative_to(REPO)): _sha256(path) for path in sources},
     }
     (output / "run_plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     args.output_dir = output / "legacy_diagnostics"
-    print("Legacy replay diagnostics follow; official v2 metrics are generated from the window logs.", flush=True)
+    print("Replay diagnostics follow; AF comparison metrics are generated from the window logs.", flush=True)
     run_multi_patient_evaluation(
         args, entries=patients,
         pipeline_factory=lambda: make_pipeline(args.group, protocol, args.llm_mode),
@@ -297,10 +297,10 @@ def main() -> int:
     completion = _completion(args, protocol, patients, args.output_dir)
     completion["run_scope"] = scope
     if completion["complete"]:
-        from agent.evaluation.proactive.camera_ready_metrics import summarize_camera_ready_logs
+        from agent.evaluation.proactive.af_metrics import summarize_af_logs
 
         try:
-            metrics = summarize_camera_ready_logs(
+            metrics = summarize_af_logs(
                 sorted(args.output_dir.glob("*.windows.jsonl")),
                 confirmation_seconds=protocol["confirmation_seconds"],
             )

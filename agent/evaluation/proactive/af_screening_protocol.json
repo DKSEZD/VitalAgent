@@ -1,6 +1,6 @@
 {
-  "name": "camera_ready_v1",
-  "selection": "Development-selected strict high-entry screening; engineering scores, not calibrated probabilities. Selection frozen before final reruns.",
+  "name": "af_screening",
+  "selection": "Development-selected strict high-entry screening; engineering scores, not calibrated probabilities. Selection is fixed for this protocol.",
   "detector": "ECGFounder single-lead AF/AFL union >0.5",
   "checkpoint_sha256": "f863a38897fb49a27fec7e44008ea3c7bdbd29c77fa4a02ecbb8c56df4f37603",
   "window_seconds": 10,

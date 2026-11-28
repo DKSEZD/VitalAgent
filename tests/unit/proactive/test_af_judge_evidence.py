@@ -21,20 +21,20 @@ def _state():
             "rhythm_available": True,
         },
         "window_evidence": {
-            "source": "ecgfounder_camera_ready_native",
+            "source": "ecgfounder_single_lead",
             "model": {"valid": True, "af_score": 0.95, "afl_score": 0.01},
         },
     }
 
 
-def test_v1_prompt_is_unchanged_without_detector_provenance():
+def test_prompt_without_detector_provenance():
     state = _state()
     context = {"age": 60}
     expected_payload = {
         "short_window": state["short"],
         "patient_context": context,
         "window_evidence": {
-            "source": "ecgfounder_camera_ready_native",
+            "source": "ecgfounder_single_lead",
             "quality_label": None,
             "model_valid": True,
             "af_score": 0.95,
@@ -56,7 +56,7 @@ def test_v1_prompt_is_unchanged_without_detector_provenance():
 
 
 @pytest.mark.parametrize("model_available", [True, False])
-def test_v2_rr_positive_explains_negative_or_unavailable_ecg_evidence(model_available):
+def test_rr_positive_explains_negative_or_unavailable_ecg_evidence(model_available):
     state = _state()
     detection = {
         "mode": "or",
@@ -69,7 +69,7 @@ def test_v2_rr_positive_explains_negative_or_unavailable_ecg_evidence(model_avai
         "ecg_entry_positive": False if model_available else None,
     }
     state["window_evidence"].update(
-        source="camera_ready_v2_or",
+        source="af_detection_or",
         model={
             "valid": model_available,
             "af_score": 0.1 if model_available else None,
@@ -95,7 +95,7 @@ def test_v2_rr_positive_explains_negative_or_unavailable_ecg_evidence(model_avai
     assert state == original
 
 
-def test_v2_unknown_branch_does_not_override_available_negative():
+def test_unknown_branch_does_not_override_available_negative():
     state = _state()
     state["short"].update(rhythm_class="NonAF", rhythm_regular=True, af_episode_duration_s=0)
     detection = {
@@ -104,7 +104,7 @@ def test_v2_unknown_branch_does_not_override_available_negative():
         "ecg_rhythm_class": "NonAF", "ecg_positive": False, "ecg_entry_positive": False,
     }
     state["window_evidence"].update(
-        source="camera_ready_v2_or", af_detection_layer=detection,
+        source="af_detection_or", af_detection_layer=detection,
         model={"valid": True, "af_score": .1, "afl_score": .01},
     )
     message = _build_user_message(state, {})

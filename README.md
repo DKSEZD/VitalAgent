@@ -1,6 +1,6 @@
 # VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data
 
-[**Benchmark Documentation**](agent/benchmarks/vitalbench/README.md)
+[**Paper**](https://arxiv.org/abs/2605.29483) | [**Benchmark Documentation**](agent/benchmarks/vitalbench/README.md)
 
 Official implementation of the paper *"VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data"*.
 
@@ -114,7 +114,7 @@ uv run vitalbench-eval --conditions agent --tier A --max-samples 50 \
 
 Reactive conditions: `agent`, `agent_no_validation`, `agent_no_replan`,
 `agent_no_planner`, `agent_no_tools`, `agent_all_tools`, and the frozen
-`agent_no_planner_paper_v1` reproduction condition.
+`agent_no_planner_baseline` reproduction condition.
 The evaluator uses raw-signal mode by default. Add `--dataset <name>` to filter
 to one dataset, and run `uv run vitalbench-eval --help` for all options.
 
@@ -124,18 +124,18 @@ separate from the extended robustness experiments:
 ```bash
 # Table 7 clean-data ablation protocol. Perturbation and extended tool strategies are
 # intentionally rejected in this mode.
-uv run vitalbench-eval --evaluation-protocol paper_v1 \
+uv run vitalbench-eval --evaluation-protocol baseline \
     --conditions agent agent_no_validation agent_no_replan \
-    agent_no_planner_paper_v1 --tier A --output-dir ./out/paper_v1
+    agent_no_planner_baseline --tier A --output-dir ./out/baseline
 
 # Extended tool-strategy and perturbation protocol. This is the default.
-uv run vitalbench-eval --evaluation-protocol supplement_v2 \
+uv run vitalbench-eval --evaluation-protocol extended \
     --conditions agent_no_validation agent_no_planner agent_no_tools \
-    agent_all_tools --tier A --output-dir ./out/supplement_v2
+    agent_all_tools --tier A --output-dir ./out/extended
 ```
 
-`paper_v1` freezes the original random-tool selection, argument-filling logic,
-and validation configuration. `supplement_v2` uses the per-dataset applicable
+`baseline` freezes the original random-tool selection, argument-filling logic,
+and validation configuration. `extended` uses the per-dataset applicable
 tool pool, batched argument filling, canonical locator overrides, and the
 no-tools/all-tools strategies. Every prediction, trace, and `eval.json` records
 the active protocol; results from the two protocols should not be mixed in one
@@ -153,6 +153,16 @@ a per-patient report JSON plus a combined `multi_patient_summary.csv` under
 `--llm-mode live` to force the LLM judge on (the default `env` mode follows
 `LLM_PROACTIVE_ENABLED`), and run `uv run vitalagent-proactive-eval --help` for
 all options.
+
+The `af-screening` monitoring profile uses ECGFounder with fixed AF entry and
+recovery settings. Fixed-cohort evaluation modules are:
+
+- [`af_screening_eval`](agent/evaluation/proactive/af_screening_eval.py): RR reference, ECGFounder screening, and screening with an LLM judge.
+- [`af_comparison`](agent/evaluation/proactive/af_comparison.py): RR, ECGFounder, OR, and OR with an LLM judge.
+- [`af_metrics`](agent/evaluation/proactive/af_metrics.py): compute AF detection and notification metrics from completed comparison logs.
+- [`run_af_comparison.py`](scripts/analysis/run_af_comparison.py): run and audit all four comparison groups across both datasets.
+
+Use each module's `--help` for dataset paths and execution modes.
 
 ## VitalBench
 
@@ -184,13 +194,14 @@ recordings are not redistributed by this repository.
 
 ## Citation
 
-Citation details are withheld during double-blind review.
-
 ```bibtex
-@misc{anonymous2026vitalagent,
+@misc{zhu2026vitalagenttoolaugmentedagentreactive,
       title={VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data},
-      author={Anonymous Authors},
+      author={Di Zhu and Yu Yvonne Wu and Hong Jia and Aaqib Saeed and Vassilis Kostakos and Ting Dang},
       year={2026},
-      note={Submitted for anonymous review},
+      eprint={2605.29483},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/2605.29483},
 }
 ```

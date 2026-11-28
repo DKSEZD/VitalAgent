@@ -203,7 +203,7 @@ def test_evidence_distinguishes_sqi_and_model_failure(monkeypatch, quality, mode
 @pytest.mark.parametrize("model_valid,missing,expected_hr,expected_rhythm", [
     (True, False, True, True), (False, False, True, False), (True, True, False, False),
 ])
-def test_camera_ready_evidence_has_independent_hr_and_rhythm_availability(
+def test_af_screening_evidence_has_independent_hr_and_rhythm_availability(
     monkeypatch, model_valid, missing, expected_hr, expected_rhythm,
 ):
     from types import SimpleNamespace

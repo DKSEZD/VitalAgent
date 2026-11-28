@@ -1,1 +1,1 @@
-"""Supplementary experiment analysis utilities."""
+"""Experiment analysis utilities."""

@@ -1,7 +1,7 @@
 {
-  "name": "camera_ready_v2",
+  "name": "af_comparison",
   "revision": "2026-10-23_available_branch_fallback_final",
-  "selection": "AF-only four-group reevaluation on the frozen original cohort; thresholds retained, window-level OR before shared confirmation. Not an independent confirmation cohort.",
+  "selection": "AF-only four-group reevaluation on the frozen original cohort; fixed thresholds, window-level OR before shared confirmation. Not an independent confirmation cohort.",
   "detector": {
     "rr": "Existing classify_rhythm RR features and thresholds; AF positive",
     "ecgfounder": "Local single-lead AF/AFL union >0.5",
@@ -405,6 +405,6 @@
     "episodes": "Contiguous GT AF runs; retain short episodes; no reset of runtime from GT boundaries",
     "notifications": "Assign notification to producing window; actual AF upgrade counts; no transfer of a prior episode notification; one episode hit and one FPR window maximum",
     "aggregation": "Pool counts and durations, not per-patient percentages",
-    "legacy_reports": "Diagnostic only; official v2 metrics are metrics_summary.json"
+    "legacy_reports": "Diagnostic only; AF comparison metrics are in metrics_summary.json"
   }
 }

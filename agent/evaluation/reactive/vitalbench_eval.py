@@ -258,13 +258,13 @@ MODEL_COST_KEYS = (
     "answer_input_tokens",
     "answer_output_tokens",
 )
-EVALUATION_PROTOCOLS = ("paper_v1", "supplement_v2")
+EVALUATION_PROTOCOLS = ("baseline", "extended")
 AGENT_LIKE_CONDITIONS = {
     "agent",
     "agent_no_validation",
     "agent_no_replan",
     "agent_no_planner",
-    "agent_no_planner_paper_v1",
+    "agent_no_planner_baseline",
     "agent_no_tools",
     "agent_all_tools",
 }
@@ -295,7 +295,7 @@ VALID_EVAL_CONDITIONS = (
     "agent_no_validation",
     "agent_no_replan",
     "agent_no_planner",
-    "agent_no_planner_paper_v1",
+    "agent_no_planner_baseline",
     "agent_no_tools",
     "agent_all_tools",
 )
@@ -2025,11 +2025,11 @@ def run_agent_sample(
     trace: EvalTraceRecorder | None = None,
     benchmark_tier: str | None = None,
     benchmark_target: str | None = None,
-    evaluation_protocol: str = "supplement_v2",
+    evaluation_protocol: str = "extended",
     no_validation_baseline: bool = False,
     no_replan_baseline: bool = False,
     no_planner_baseline: bool = False,
-    no_planner_implementation: str = "supplement_v2",
+    no_planner_implementation: str = "extended",
     no_planner_selection_mode: str = "random",
     no_planner_seed: int = 42,
     no_planner_tool_count: int = 1,
@@ -2121,10 +2121,10 @@ def run_agent_sample(
             )
         with traced_reactive_planner(trace), traced_validation_gate(trace), tool_pool_context:
             pipeline = ReactivePipeline()
-            if evaluation_protocol == "paper_v1":
-                from agent.evaluation.reactive.protocols import PaperV1ValidationGate
+            if evaluation_protocol == "baseline":
+                from agent.evaluation.reactive.protocols import BaselineValidationGate
 
-                pipeline.validator = PaperV1ValidationGate()
+                pipeline.validator = BaselineValidationGate()
             if getattr(pipeline, "llm_service", None) is not None:
                 attach_model_call_tracker(pipeline.llm_service, model_call_tracker)
             if no_validation_baseline:
@@ -2143,12 +2143,12 @@ def run_agent_sample(
                         stdout="no-replan baseline enabled",
                     )
             if no_planner_baseline:
-                if no_planner_implementation == "paper_v1":
+                if no_planner_implementation == "baseline":
                     from agent.evaluation.reactive.protocols import (
-                        PaperV1NoPlannerPlanner,
+                        BaselineNoPlannerPlanner,
                     )
 
-                    pipeline.planner = PaperV1NoPlannerPlanner(
+                    pipeline.planner = BaselineNoPlannerPlanner(
                         llm_service=pipeline.llm_service,
                         seed=no_planner_seed,
                         sample_key=effective_agent_input.question_id,
@@ -2727,10 +2727,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--evaluation-protocol",
         choices=EVALUATION_PROTOCOLS,
-        default="supplement_v2",
+        default="extended",
         help=(
-            "paper_v1 reproduces the submitted evaluation semantics; "
-            "supplement_v2 enables the extended supplementary protocol."
+            "baseline preserves the frozen baseline protocol; "
+            "extended enables extended tool strategies and tool-result perturbation."
         ),
     )
     parser.add_argument(
@@ -2820,21 +2820,21 @@ def _validate_protocol_args(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
 ) -> None:
-    if args.evaluation_protocol == "paper_v1":
+    if args.evaluation_protocol == "baseline":
         incompatible = sorted(
             set(args.conditions) & {"agent_no_planner", "agent_no_tools", "agent_all_tools"}
         )
         if incompatible:
             parser.error(
-                "paper_v1 does not support supplement-v2 condition(s): "
+                "baseline does not support extended tool-strategy condition(s): "
                 + ", ".join(incompatible)
-                + ". Use agent_no_planner_paper_v1 for the submitted random-tool ablation."
+                + ". Use agent_no_planner_baseline for the frozen baseline random-tool ablation."
             )
         if args.perturb_rate != 0.0:
-            parser.error("paper_v1 requires --perturb-rate 0")
-    elif "agent_no_planner_paper_v1" in args.conditions:
+            parser.error("baseline requires --perturb-rate 0")
+    elif "agent_no_planner_baseline" in args.conditions:
         parser.error(
-            "agent_no_planner_paper_v1 requires --evaluation-protocol paper_v1"
+            "agent_no_planner_baseline requires --evaluation-protocol baseline"
         )
 
 
@@ -3162,10 +3162,10 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         tool_strategy_conditions = (
-            ("agent_no_planner_paper_v1", "random", "paper_v1"),
-            ("agent_no_planner", "random", "supplement_v2"),
-            ("agent_no_tools", "none", "supplement_v2"),
-            ("agent_all_tools", "all", "supplement_v2"),
+            ("agent_no_planner_baseline", "random", "baseline"),
+            ("agent_no_planner", "random", "extended"),
+            ("agent_no_tools", "none", "extended"),
+            ("agent_all_tools", "all", "extended"),
         )
         for condition_name, selection_mode, no_planner_implementation in tool_strategy_conditions:
             if condition_name not in args.conditions:
@@ -3311,9 +3311,9 @@ def main(argv: list[str] | None = None) -> int:
         "perturbation": perturbation_config.to_dict(),
         "evaluation_protocol": args.evaluation_protocol,
         "evaluation_protocol_source": (
-            "paper_v1_frozen"
-            if args.evaluation_protocol == "paper_v1"
-            else "supplement_v2"
+            "baseline_frozen"
+            if args.evaluation_protocol == "baseline"
+            else "extended"
         ),
         "conditions": args.conditions,
         "agent_data_mode": args.agent_data_mode,

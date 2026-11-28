@@ -134,8 +134,8 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--monitoring-profile", choices=("existing", "camera-ready"), default="existing",
-        help="camera-ready uses ECGFounder and frozen deterministic AF screening in both LLM modes.",
+        "--monitoring-profile", choices=("existing", "af-screening"), default="existing",
+        help="af-screening uses ECGFounder and frozen deterministic AF screening in both LLM modes.",
     )
     return parser
 
@@ -431,7 +431,7 @@ def _fmt(value: float | int | None) -> str:
 def _make_pipeline(llm_mode: str, monitoring_profile: str = "existing"):
     from agent.proactive.pipeline import ProactivePipeline
 
-    if monitoring_profile == "camera-ready":
+    if monitoring_profile == "af-screening":
         from agent.encoder.ecgfounder_runtime import ecgfounder_rhythm_evidence
         from agent.proactive.llm_judge import ProactiveLLMJudge
 
@@ -455,10 +455,10 @@ def _make_pipeline(llm_mode: str, monitoring_profile: str = "existing"):
 def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
-    if args.monitoring_profile == "camera-ready" and (
+    if args.monitoring_profile == "af-screening" and (
         args.window_seconds != 10 or args.stride_seconds not in (None, 10)
     ):
-        parser.error("camera-ready requires complete non-overlapping 10-second ECG windows.")
+        parser.error("af-screening requires complete non-overlapping 10-second ECG windows.")
     multi_patient_mode = args.patient_id is None or args.output_dir is not None
     if args.output_dir is not None and args.output_json is not None:
         parser.error("--output-dir cannot be combined with --output-json.")

@@ -1,10 +1,10 @@
 """Frozen evaluation-protocol components for VitalBench reproduction."""
 
-from agent.evaluation.reactive.protocols.paper_v1_no_planner import (
-    PaperV1NoPlannerPlanner,
+from agent.evaluation.reactive.protocols.baseline_no_planner import (
+    BaselineNoPlannerPlanner,
 )
-from agent.evaluation.reactive.protocols.paper_v1_validation import (
-    PaperV1ValidationGate,
+from agent.evaluation.reactive.protocols.baseline_validation import (
+    BaselineValidationGate,
 )
 
-__all__ = ["PaperV1NoPlannerPlanner", "PaperV1ValidationGate"]
+__all__ = ["BaselineNoPlannerPlanner", "BaselineValidationGate"]

@@ -1,4 +1,4 @@
-"""Official window, condition, and AF-notification metrics for camera-ready logs."""
+"""Official window, condition, and AF-notification metrics for AF comparison logs."""
 
 from __future__ import annotations
 
@@ -193,7 +193,7 @@ class _Stream:
         self.previous = window
 
 
-def summarize_camera_ready_logs(
+def summarize_af_logs(
     paths: Iterable[str | Path] | str | Path, confirmation_seconds: float = 30.0,
 ) -> dict[str, Any]:
     """Micro-average one configuration's completed, non-overlapping window logs.
@@ -314,14 +314,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.log_dir.is_dir():
         parser.error(f"Log directory unavailable: {args.log_dir}")
     try:
-        summary = summarize_camera_ready_logs(
+        summary = summarize_af_logs(
             sorted(args.log_dir.rglob("*.windows.jsonl")), args.confirmation_seconds,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-    print(f"Official camera-ready metrics: {args.output}")
+    print(f"AF metrics: {args.output}")
     return 0
 
 
