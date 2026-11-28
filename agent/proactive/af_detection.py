@@ -60,7 +60,7 @@ def build_af_detection(
         )
     )
     ecg_positive = bool(max(scores) > 0.5) if model_available else None
-    ecg_entry_positive = bool(max(scores) >= entry_score_threshold) if model_available else None
+    ecg_entry_positive = bool(ecg_positive and max(scores) >= entry_score_threshold) if model_available else None
     if mode == "rr":
         raw_positive = entry_positive = rr_positive
     elif mode == "ecgfounder":

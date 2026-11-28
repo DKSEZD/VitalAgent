@@ -262,6 +262,7 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     sources = sorted(set(
         list((REPO / "agent/proactive").glob("*.py"))
+        + list((REPO / "agent/proactive/guidelines").rglob("*.md"))
         + list(Path(__file__).parent.glob("*.py"))
         + [PROTOCOL_PATH, REPO / "agent/config.py", REPO / "agent/encoder/ecgfounder_runtime.py",
            REPO / "agent/encoder/ecg_signal_processor.py", REPO / "agent/data/streaming.py",

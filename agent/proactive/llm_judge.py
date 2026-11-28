@@ -732,9 +732,9 @@ def _build_user_message(
                 "is not negative evidence. When one branch is unavailable, use the available branch for raw and entry decisions; "
                 "only when both branches are unavailable is the fused result Unknown. "
                 "ECGFounder raw detection uses max(AF score, AFL score) > 0.5; "
-                "its entry evidence uses max(AF score, AFL score) >= 0.9. raw_positive and "
+                "its entry evidence requires raw-positive detection and the configured entry threshold. raw_positive and "
                 "entry_positive are separate unions; only consecutive entry-positive windows establish "
-                "the 30-second confirmation. The reported AF duration counts raw-positive windows "
+                "the configured confirmation duration. The reported AF duration counts raw-positive windows "
                 "and does not by itself establish that confirmation.\n\n"
             )
         return (

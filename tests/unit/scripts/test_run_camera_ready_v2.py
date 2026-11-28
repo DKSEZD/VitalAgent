@@ -195,6 +195,26 @@ def test_source_change_is_rejected_before_reading_results(monkeypatch, tmp_path,
         batch.summarize_batch(tmp_path, protocol, snapshot)
 
 
+@pytest.mark.parametrize("relative_path", ["summaries/af_2023.md", "fulltext/af_2023/section.md"])
+def test_guideline_changes_invalidate_source_snapshot(monkeypatch, tmp_path, relative_path):
+    protocol = tmp_path / "protocol.json"
+    protocol.write_text("{}")
+    script = tmp_path / "run.py"
+    script.write_text("")
+    guideline = tmp_path / "agent/proactive/guidelines" / relative_path
+    guideline.parent.mkdir(parents=True)
+    guideline.write_text("Original guideline")
+    monkeypatch.setattr(batch, "REPO", tmp_path)
+    monkeypatch.setattr(batch, "PROTOCOL_PATH", protocol)
+    monkeypatch.setattr(batch, "__file__", str(script))
+    snapshot = batch._snapshot()
+    assert str(guideline.relative_to(tmp_path)) in snapshot
+    batch._assert_snapshot(snapshot)
+    guideline.write_text("Updated guideline")
+    with pytest.raises(ValueError, match="snapshot changed"):
+        batch._assert_snapshot(snapshot)
+
+
 def test_batch_requires_explicit_live_and_an_empty_directory(tmp_path, setup):
     command = ["--icentia-root", str(tmp_path), "--afppg-root", str(tmp_path), "--output-dir", str(tmp_path / "out")]
     with pytest.raises(SystemExit) as error:

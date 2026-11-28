@@ -87,7 +87,10 @@ def test_v2_rr_positive_explains_negative_or_unavailable_ecg_evidence(model_avai
     assert "per-window evidence union before temporal confirmation" in message
     assert "RR-positive evidence can therefore yield AF when ECGFounder is negative or unavailable" in message
     assert "raw detection uses max(AF score, AFL score) > 0.5" in message
-    assert "entry evidence uses max(AF score, AFL score) >= 0.9" in message
+    assert "entry evidence requires raw-positive detection and the configured entry threshold" in message
+    assert "the configured confirmation duration" in message
+    assert ">= 0.9" not in message
+    assert "30-second" not in message
     assert "reported AF duration counts raw-positive windows" in message
     assert state == original
 

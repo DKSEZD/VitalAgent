@@ -895,12 +895,17 @@ def _judge_input_signature(state: dict[str, Any]) -> tuple:
     duration = short.get("af_episode_duration_s")
     af_confirmed = None if duration is None else duration >= _JUDGE_AF_CONFIRMATION_SECONDS
     ratio = short.get("tachycardia_ratio_5min")
+    detection = (state.get("window_evidence") or {}).get("af_detection_layer") or {}
+    detection_signature = tuple(detection.get(name) for name in (
+        "mode", "raw_positive", "entry_positive", "rr_rhythm_class", "rr_positive",
+        "ecg_rhythm_class", "ecg_positive", "ecg_entry_positive",
+    ))
     return (
         short.get("rhythm_class"), short.get("rhythm_regular"), hr_band,
         af_confirmed, ratio is not None and ratio >= 0.5,
         *((short.get("hr_available"), short.get("rhythm_available"))
           if "hr_available" in short or "rhythm_available" in short else ()),
-        should_invoke_judge(state),
+        detection_signature, should_invoke_judge(state),
     )
 
 

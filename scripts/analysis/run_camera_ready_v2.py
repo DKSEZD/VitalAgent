@@ -49,7 +49,11 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 def _snapshot() -> dict[str, str]:
-    paths = sorted(set((REPO / "agent").rglob("*.py")) | {PROTOCOL_PATH, Path(__file__).resolve()})
+    paths = sorted(
+        set((REPO / "agent").rglob("*.py"))
+        | set((REPO / "agent/proactive/guidelines").rglob("*.md"))
+        | {PROTOCOL_PATH, Path(__file__).resolve()}
+    )
     return {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 

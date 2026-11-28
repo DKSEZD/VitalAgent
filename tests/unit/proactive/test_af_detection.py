@@ -170,6 +170,43 @@ def test_llm_cannot_bypass_entry_or_introduce_non_af_alerts(monkeypatch):
     assert results[2]["event_urgencies"] == {"af": "high"}
 
 
+@pytest.mark.parametrize("rr_labels,scores", [
+    (["AF"] * 3 + ["N"] * 3, [None] * 3 + [.95, .96, .7]),
+    (["AF"] * 6, [None] * 3 + [.1, .11, .95]),
+])
+def test_detector_evidence_changes_refresh_judge_but_score_jitter_caches(monkeypatch, rr_labels, scores):
+    calls = []
+
+    class Judge:
+        enabled = True
+
+        def evaluate(self, state):
+            calls.append(state["window_evidence"]["af_detection_layer"].copy())
+            return JudgeDecision.no_alert()
+
+    pipeline = _pipeline(monkeypatch, "or", rr_labels, scores, judge=Judge())
+    results = [pipeline.process_window(_window(index)) for index in range(6)]
+    assert all(result["rhythm_class"] == "AF" for result in results)
+    assert [result["judge_invoked"] for result in results] == [True, False, True, True, False, True]
+    assert len(calls) == 4
+    assert calls[-2] == results[3]["af_detection_layer"]
+    assert calls[-1] == results[5]["af_detection_layer"]
+
+
+@pytest.mark.parametrize("mode", ["ecgfounder", "or"])
+@pytest.mark.parametrize("threshold,score,raw,entry", [
+    (.4, .4, False, False), (.5, .5, False, False), (0, .2, False, False),
+    (.4, .6, True, True), (.8, .7, True, False), (.8, .8, True, True),
+])
+def test_model_entry_requires_raw_positive_for_configurable_threshold(mode, threshold, score, raw, entry):
+    _, detection = build_af_detection(
+        _window(), {"hr_bpm": 72}, "N", _model(score), mode=mode, entry_score_threshold=threshold,
+    )
+    assert detection["raw_positive"] is raw
+    assert detection["entry_positive"] is entry
+    assert detection["ecg_entry_positive"] is entry
+
+
 def test_rr_only_vitals_failure_produces_unknown_instead_of_aborting():
     def fail(*args, **kwargs):
         raise ValueError("unavailable peaks")

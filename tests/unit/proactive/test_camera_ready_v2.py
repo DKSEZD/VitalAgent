@@ -285,6 +285,9 @@ def test_smoke_writes_distinct_metrics_and_never_claims_full_cohort(monkeypatch,
     assert plan["run_scope"] == completion["run_scope"] == "bounded_smoke"
     assert completion["complete"] and completion["windows"] == 3
     assert "agent/evaluation/proactive/camera_ready_protocol_v2.json" in plan["source_hashes"]
+    for guideline in ("af_2023", "brady_2018", "svt_2015"):
+        path = runner.REPO / f"agent/proactive/guidelines/summaries/{guideline}.md"
+        assert plan["source_hashes"][str(path.relative_to(runner.REPO))] == runner._sha256(path)
     metrics = json.loads((output / "metrics_summary.json").read_text())["metrics"]
     assert metrics["window_af_detection_accuracy"] == 1
     assert metrics["af_condition_coverage"] == 1
