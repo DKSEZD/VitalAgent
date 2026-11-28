@@ -4,7 +4,7 @@
 
 Official implementation of the paper *"VitalAgent: A Tool-Augmented Agent for Reactive and Proactive Physiological Monitoring over Wearable Health Data"*.
 
-Accepted at the [GenAI4Health Workshop @ NeurIPS 2026](https://genai4health.github.io/2026-NeurIPS/) (non-archival).
+Accepted at the [GenAI4Health Workshop @ NeurIPS 2026](https://genai4health.github.io/2026-NeurIPS/).
 
 **VitalAgent** is a tool-augmented ECG/PPG agent that operates directly on raw
 physiological signals for reactive health question answering and proactive
