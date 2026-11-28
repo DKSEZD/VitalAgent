@@ -51,8 +51,6 @@ function miniMarkdown(src) {
 }
 
 /* ===================== reactive replay card ===================== */
-let replaySignalSequence = 0;
-
 function buildReplayCard(c) {
   const card = el("div", "replay");
 
@@ -71,15 +69,15 @@ function buildReplayCard(c) {
     body.appendChild(el("div", "replay-provenance", esc(`Recorded run · ${c.source.profiles?.agent?.model || "configured model"} · ${String(c.source.recorded_at || "").slice(0, 10)}`)));
   }
 
-  const signalViews = [];
+  const signalScrollSync = [];
   const signalHost = el("div", "replay-signals");
   const finite = (v) => typeof v === "number" && Number.isFinite(v);
-  const time = (seconds) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
   const svgNode = (tag, attrs) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
     Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
     return node;
   };
+  let syncingScroll = false;
   (Array.isArray(c.signals) ? c.signals : []).forEach((signal) => {
     if (!signal || !finite(signal.fs) || signal.fs <= 0 || !Array.isArray(signal.samples)) return;
     const valid = signal.samples.filter(finite);
@@ -92,54 +90,78 @@ function buildReplayCard(c) {
     const panel = el("div", "ecg-panel reactive-signal");
     const signalHead = el("div", "ecg-head");
     signalHead.appendChild(el("span", "ecg-title", esc(signal.label || `${modality} excerpt`)));
-    const range = finite(signal.start_s) ? `${time(signal.start_s)}–${time(signal.start_s + duration)}` : `${duration.toFixed(1)}s excerpt`;
-    signalHead.appendChild(el("span", "ecg-range", esc(range)));
+    const headRight = el("div", "ecg-head-right");
+    const signalStart = finite(signal.start_s) ? signal.start_s : 0;
+    const range = finite(signal.start_s) ? `${signalStart}–${signalStart + duration}s · ${duration}s window` : `${duration.toFixed(1)}s window`;
+    headRight.appendChild(el("span", "ecg-range", esc(range)));
+    headRight.appendChild(el("span", "ecg-scroll-hint", "← scroll →"));
+    signalHead.appendChild(headRight);
     panel.appendChild(signalHead);
+
     const plotRow = el("div", "ecg-plot-row");
     const amplitude = el("div", "ecg-amplitude");
     const amplitudeDigits = Math.max(Math.abs(high), Math.abs(low)) >= 1000 ? 0 : 2;
     amplitude.append(el("span", null, high.toFixed(amplitudeDigits)), el("span", null, low.toFixed(amplitudeDigits)));
+
+    const scrollViewport = el("div", "ecg-scroll-viewport");
+    scrollViewport.setAttribute("tabindex", "0");
+    scrollViewport.setAttribute("aria-label", `Scrollable ${signal.label || modality} waveform (${duration.toFixed(1)} seconds)`);
+    const scrollInner = el("div", "ecg-scroll-inner");
+    const innerPx = Math.round(Math.max(560, duration * 115));
+    scrollInner.style.minWidth = `${innerPx}px`;
+
     const plot = el("div", "ecg-plot");
+    plot.style.backgroundSize = `${100 / duration}% 25%`;
     const svg = svgNode("svg", { viewBox: "0 0 1000 160", preserveAspectRatio: "none", role: "img", "aria-label": `${signal.label || modality}: ${duration.toFixed(1)}-second recorded waveform, amplitude in ${signal.unit || "recorded units"}` });
     const commands = [];
     let startPath = true;
     signal.samples.forEach((value, i) => {
       if (!finite(value)) { startPath = true; return; }
-      const x = i / (signal.samples.length - 1) * 1000;
+      const x = (i / signal.fs) / duration * 1000;
       const y = 160 - (value - low) / (high - low) * 160;
-      commands.push(`${startPath ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`);
+      commands.push(`${startPath ? "M" : "L"}${x},${y.toFixed(2)}`);
       startPath = false;
     });
     const pathData = commands.join(" ");
-    svg.appendChild(svgNode("path", { d: pathData, fill: "none", stroke: color, "stroke-opacity": 0.2, "stroke-width": 1.4, "vector-effect": "non-scaling-stroke" }));
-    const clipId = `replay-signal-${++replaySignalSequence}`;
-    const defs = svgNode("defs", {});
-    const clip = svgNode("clipPath", { id: clipId, clipPathUnits: "userSpaceOnUse" });
-    const reveal = svgNode("rect", { x: 0, y: 0, width: 0, height: 160, "data-replay-reveal": "true" });
-    clip.appendChild(reveal);
-    defs.appendChild(clip);
-    svg.appendChild(defs);
-    const path = svgNode("path", { d: pathData, fill: "none", stroke: color, "stroke-width": 1.7, "clip-path": `url(#${clipId})`, "vector-effect": "non-scaling-stroke" });
-    const cursor = svgNode("line", { x1: 0, x2: 0, y1: 0, y2: 160, stroke: color, "stroke-opacity": 0, "stroke-width": 1, "vector-effect": "non-scaling-stroke" });
-    svg.append(path, cursor);
+    svg.appendChild(svgNode("path", { d: pathData, fill: "none", stroke: color, "stroke-width": 1.65, "vector-effect": "non-scaling-stroke" }));
     plot.appendChild(svg);
-    plotRow.append(amplitude, plot);
-    panel.appendChild(plotRow);
+
     const axis = el("div", "ecg-time-axis");
-    for (let i = 0; i <= 5; i++) axis.appendChild(el("span", null, `${(duration * i / 5).toFixed(duration < 5 ? 1 : 0)}s`));
-    panel.appendChild(axis);
-    panel.appendChild(el("div", "ecg-meta", esc(`${modality} · ${signal.unit || "recorded amplitude units"} · ${signal.fs} Hz preview · amplitude auto-scaled`)));
+    const tickCount = Math.max(5, Math.ceil(duration));
+    for (let i = 0; i <= tickCount; i++) {
+      const sec = duration * i / tickCount;
+      const tick = el("span", null, `${(signalStart + sec).toFixed(duration < 5 ? 1 : 0)}s`);
+      tick.style.left = `${sec / duration * 100}%`;
+      axis.appendChild(tick);
+    }
+
+    scrollInner.append(plot, axis);
+    scrollViewport.appendChild(scrollInner);
+    plotRow.append(amplitude, scrollViewport);
+    panel.appendChild(plotRow);
+    panel.appendChild(el("div", "ecg-meta", esc(`Raw samples · recording time (s) · ${modality} · ${signal.unit || "recorded amplitude units"} · ${signal.fs} Hz display · amplitude auto-scaled`)));
     signalHost.appendChild(panel);
-    signalViews.push({ reveal, cursor });
+    signalScrollSync.push({ viewport: scrollViewport, duration });
   });
-  const signalPhase = el("span", "signal-replay-phase", "Ready to replay");
-  const signalProgress = el("span", "signal-replay-progress", "Display progress 0%");
-  if (signalViews.length) {
-    const signalStatus = el("div", "signal-replay-status");
-    signalStatus.append(signalPhase, signalProgress);
-    signalHost.appendChild(signalStatus);
-    signalHost.appendChild(el("p", "signal-replay-caption", "Signal excerpts are real. The moving cursor illustrates replay progress, not recorded tool execution time."));
-  } else {
+
+  if (signalScrollSync.length > 1) {
+    signalScrollSync.forEach(({ viewport, duration }) => {
+      viewport.addEventListener("scroll", () => {
+        if (syncingScroll) return;
+        syncingScroll = true;
+        const maxSrc = Math.max(1, viewport.scrollWidth - viewport.clientWidth);
+        const ratio = viewport.scrollLeft / maxSrc;
+        signalScrollSync.forEach((other) => {
+          if (other.viewport === viewport || Math.abs(other.duration - duration) > 0.05) return;
+          const maxDst = Math.max(0, other.viewport.scrollWidth - other.viewport.clientWidth);
+          other.viewport.scrollLeft = ratio * maxDst;
+        });
+        syncingScroll = false;
+      }, { passive: true });
+    });
+  }
+
+  if (!signalScrollSync.length) {
     signalHost.appendChild(el("p", "replay-signal-empty", "No waveform excerpt is available for this recorded case."));
   }
   if (typeof c.signal_context === "string" && c.signal_context) signalHost.appendChild(el("p", "signal-context", esc(c.signal_context)));
@@ -148,22 +170,98 @@ function buildReplayCard(c) {
   body.appendChild(stage);
   card.appendChild(body);
 
+  const fmtDur = (sec) => sec < 0.01 ? "<0.01s" : `${sec.toFixed(2)}s`;
+  const fmtSpan = (a, b) => `${a.toFixed(2)}–${b.toFixed(2)}s`;
+
+  const measuredDuration = c.replay_timing?.elapsed_sec;
+  const routeEnd = c.replay_timing?.route_completed_s;
+  const answerAvailable = c.replay_timing?.answer_available_s;
+  const playbackSpeed = Number.isFinite(c.replay_timing?.playback_speed) && c.replay_timing.playback_speed > 0 ? c.replay_timing.playback_speed : 2;
+  const toolTimingsValid = c.tool_chain.every((t) => finite(t.started_s) && finite(t.finished_s) && t.started_s >= 0 && t.finished_s >= t.started_s);
+  const measured = finite(measuredDuration) && measuredDuration > 0 && finite(routeEnd) && routeEnd >= 0 && finite(answerAvailable) && answerAvailable >= routeEnd && answerAvailable <= measuredDuration + 0.05 && toolTimingsValid;
+
+  const execBox = el("div", "exec-timeline-box");
+  const execHead = el("div", "exec-timeline-head");
+  const execPhase = el("span", "exec-phase", "Execution replay · ready");
+  const execClock = el("span", "exec-clock", measured ? `0.00 / ${measuredDuration.toFixed(2)}s · ${playbackSpeed}×` : "Replay 0%");
+  execHead.append(execPhase, execClock);
+  execBox.appendChild(execHead);
+
+  const execTrack = el("div", "exec-bar-track");
+  const execMask = el("div", "exec-bar-mask");
+  const execPlayhead = el("div", "exec-playhead");
+  let lastToolEnd = routeEnd || 0;
+  let totalToolsDur = 0;
+
+  if (measured) {
+    const pct = (v) => `${Math.max(0, Math.min(100, v / measuredDuration * 100)).toFixed(3)}%`;
+    const routeSeg = el("div", "exec-seg exec-seg-route");
+    routeSeg.style.left = "0%";
+    routeSeg.style.width = pct(routeEnd);
+    routeSeg.title = `Routing & planning: 0.00–${routeEnd.toFixed(2)}s (${fmtDur(routeEnd)})`;
+    execTrack.appendChild(routeSeg);
+
+    c.tool_chain.forEach((t, idx) => {
+      const dur = Math.max(0, t.finished_s - t.started_s);
+      totalToolsDur += dur;
+      lastToolEnd = Math.max(lastToolEnd, t.finished_s);
+      const seg = el("div", "exec-seg exec-seg-tool");
+      seg.style.left = pct(t.started_s);
+      seg.style.width = pct(dur);
+      seg.title = `Tool ${idx + 1} (${t.name}): ${fmtSpan(t.started_s, t.finished_s)} (${fmtDur(dur)})`;
+      execTrack.appendChild(seg);
+    });
+
+    const ansStart = Math.min(lastToolEnd, answerAvailable);
+    const ansDur = Math.max(0, answerAvailable - ansStart);
+    const ansSeg = el("div", "exec-seg exec-seg-answer");
+    ansSeg.style.left = pct(ansStart);
+    ansSeg.style.width = pct(ansDur);
+    ansSeg.title = `Answer synthesis: ${fmtSpan(ansStart, answerAvailable)} (${fmtDur(ansDur)})`;
+    execTrack.appendChild(ansSeg);
+
+    execTrack.append(execMask, execPlayhead);
+    execBox.appendChild(execTrack);
+
+    const breakdown = el("div", "exec-breakdown");
+    breakdown.innerHTML =
+      `<span class="exec-leg"><i class="leg-route"></i>Routing ${routeEnd.toFixed(2)}s</span>` +
+      `<span class="exec-leg"><i class="leg-tool"></i>Tools ${totalToolsDur.toFixed(2)}s (${c.tool_chain.length})</span>` +
+      `<span class="exec-leg"><i class="leg-answer"></i>Answer ${ansDur.toFixed(2)}s</span>`;
+    execBox.appendChild(breakdown);
+  } else {
+    const fallbackSeg = el("div", "exec-seg exec-seg-tool");
+    fallbackSeg.style.left = "0%";
+    fallbackSeg.style.width = "100%";
+    execTrack.append(fallbackSeg, execMask, execPlayhead);
+    execBox.appendChild(execTrack);
+  }
+  stage.appendChild(execBox);
+
+  const routingRow = el("div", "routing-row");
   const routing = el("div", "routing-badge",
-    `<span class="dot"></span> routed → ${esc(c.routing.actual_path)}`);
-  stage.appendChild(routing);
+    `<span class="dot"></span> routed → ${esc(c.routing.actual_path)}` +
+    (measured ? `<span class="step-time step-time-inline">${esc(`0.00–${routeEnd.toFixed(2)}s · ${fmtDur(routeEnd)}`)}</span>` : ""));
+  routingRow.appendChild(routing);
+  stage.appendChild(routingRow);
 
   const tools = c.tool_chain.map((t, i) => {
     const step = el("div", "tool-step");
     if (typeof t.success === "boolean") step.dataset.success = String(t.success);
     step.appendChild(el("div", "num", String(i + 1)));
     const meta = el("div");
-    meta.appendChild(el("div", "tool-name", esc(t.name)));
+    const nameRow = el("div", "tool-name-row");
+    nameRow.appendChild(el("div", "tool-name", esc(t.name)));
+    const duration = finite(t.finished_s) && finite(t.started_s) ? Math.max(0, t.finished_s - t.started_s) : null;
+    if (duration !== null) {
+      nameRow.appendChild(el("span", "step-time", esc(`${fmtSpan(t.started_s, t.finished_s)} · ${fmtDur(duration)}`)));
+    }
+    meta.appendChild(nameRow);
     meta.appendChild(el("div", "tool-label", esc(t.label)));
     if (Object.prototype.hasOwnProperty.call(t, "input") && Object.prototype.hasOwnProperty.call(t, "output")) {
       const details = el("details", "tool-io");
-      const duration = Number.isFinite(t.finished_s) && Number.isFinite(t.started_s) ? Math.max(0, t.finished_s - t.started_s) : null;
       const status = t.success === false ? "Failed call" : "Recorded call";
-      details.appendChild(el("summary", null, `${status} · full input / output${duration === null ? "" : ` · ${duration.toFixed(2)}s`}`));
+      details.appendChild(el("summary", null, `${status} · full input / output${duration === null ? "" : ` · ${fmtDur(duration)}`}`));
       const payloads = [["Input (actual arguments)", t.input], ["Tool output (unabridged)", t.output]];
       if (Object.prototype.hasOwnProperty.call(t, "agent_visible_output")) payloads.push(["Agent-visible output (after evaluation filtering)", t.agent_visible_output]);
       for (const [label, value] of payloads) {
@@ -181,7 +279,14 @@ function buildReplayCard(c) {
 
   const ans = el("div", "answer-box");
   const answerPhase = c.answer_status === "insufficient_evidence" ? "Insufficient evidence · no forced label" : "Grounded answer";
-  ans.appendChild(el("div", "ans-label", answerPhase));
+  const ansHead = el("div", "ans-head");
+  ansHead.appendChild(el("div", "ans-label", answerPhase));
+  if (measured) {
+    const ansStart = Math.min(lastToolEnd, answerAvailable);
+    const ansDur = Math.max(0, answerAvailable - ansStart);
+    ansHead.appendChild(el("span", "step-time", esc(`${fmtSpan(ansStart, answerAvailable)} · ${fmtDur(ansDur)}`)));
+  }
+  ans.appendChild(ansHead);
   if (c.answer_rich) ans.appendChild(el("div", "answer-md", miniMarkdown(c.answer)));
   else ans.appendChild(el("div", "answer-badge", esc(c.answer)));
   stage.appendChild(ans);
@@ -202,58 +307,75 @@ function buildReplayCard(c) {
   }
 
   const steps = [routing, ...tools, ans];
-  const measuredTimes = [c.replay_timing?.route_completed_s, ...c.tool_chain.map(t => t.finished_s), c.replay_timing?.answer_available_s];
-  const measuredDuration = c.replay_timing?.elapsed_sec;
-  const playbackSpeed = Number.isFinite(c.replay_timing?.playback_speed) && c.replay_timing.playback_speed > 0 ? c.replay_timing.playback_speed : 2;
-  const measured = Number.isFinite(measuredDuration) && measuredDuration > 0 && measuredTimes.every((t, i) => Number.isFinite(t) && t >= 0 && t <= measuredDuration + 0.01 && (i === 0 || t >= measuredTimes[i - 1]));
-  if (measured) {
-    const caption = signalHost.querySelector(".signal-replay-caption");
-    if (caption) caption.textContent = `Real recorded signal and measured execution timings, replayed at ${playbackSpeed}× speed. The waveform cursor illustrates display progress, not signal acquisition time.`;
-  }
   let raf = null;
   function stop() {
     if (raf !== null) cancelAnimationFrame(raf);
     raf = null;
   }
-  function signalFrame(progress, moving) {
-    signalViews.forEach(({ reveal, cursor }) => {
-      reveal.setAttribute("width", progress * 1000);
-      cursor.setAttribute("x1", progress * 1000);
-      cursor.setAttribute("x2", progress * 1000);
-      cursor.setAttribute("stroke-opacity", moving && progress < 1 ? 0.65 : 0);
-    });
-    signalProgress.textContent = measured ? `Recorded time ${(progress * measuredDuration).toFixed(1)} / ${measuredDuration.toFixed(1)}s · ${playbackSpeed}×` : `Display progress ${Math.round(progress * 100)}%`;
+  function updateTimeline(progress, moving) {
+    const p = Math.max(0, Math.min(1, progress));
+    execMask.style.left = `${(p * 100).toFixed(2)}%`;
+    execPlayhead.style.left = `${(p * 100).toFixed(2)}%`;
+    execPlayhead.style.opacity = moving && p < 1 ? "1" : "0";
+    execClock.textContent = measured
+      ? `${(p * measuredDuration).toFixed(2)} / ${measuredDuration.toFixed(2)}s · ${playbackSpeed}×`
+      : `Replay ${Math.round(p * 100)}%`;
   }
   function finish() {
     raf = null;
     playBtn.disabled = false;
     playBtn.classList.add("replay-again");
     playBtn.textContent = "↻ Replay";
-    signalPhase.textContent = answerPhase;
-    signalFrame(1, false);
+    steps.forEach((s) => { s.classList.add("reveal"); s.classList.remove("is-running"); });
+    execPhase.textContent = `Completed · ${answerPhase}`;
+    updateTimeline(1, false);
   }
   function play() {
     stop();
-    steps.forEach((s) => s.classList.remove("reveal"));
+    steps.forEach((s) => { s.classList.remove("reveal"); s.classList.remove("is-running"); });
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      steps.forEach((s) => s.classList.add("reveal"));
       finish();
       return;
     }
     playBtn.disabled = true;
     playBtn.textContent = "▶ Playing";
     playBtn.classList.remove("replay-again");
-    signalPhase.textContent = "Routing query";
-    signalFrame(0, false);
-    const start = performance.now(), duration = measured ? measuredDuration * 1000 / playbackSpeed : 120 + steps.length * 600;
-    let revealed = 0;
+    execPhase.textContent = "Routing & planning…";
+    updateTimeline(0, true);
+    const start = performance.now();
+    const duration = measured ? measuredDuration * 1000 / playbackSpeed : 120 + steps.length * 600;
     const tick = (now) => {
       const elapsed = now - start;
-      const recordedTime = Math.min(measuredDuration || 0, elapsed * playbackSpeed / 1000);
-      const count = measured ? measuredTimes.filter(t => t <= recordedTime).length : elapsed < 120 ? 0 : Math.min(steps.length, Math.floor((elapsed - 120) / 600) + 1);
-      while (revealed < count) steps[revealed++].classList.add("reveal");
-      signalPhase.textContent = count === steps.length ? answerPhase : count > 1 ? `Tool ${count - 1} / ${tools.length}` : "Routing query";
-      signalFrame(Math.max(0, Math.min(1, measured ? elapsed / duration : (elapsed - 120) / (duration - 120))), true);
+      const progress = Math.max(0, Math.min(1, elapsed / duration));
+      if (measured) {
+        const recordedTime = Math.min(measuredDuration, elapsed * playbackSpeed / 1000);
+        if (recordedTime >= routeEnd) routing.classList.add("reveal");
+        let activeToolIdx = -1;
+        c.tool_chain.forEach((t, idx) => {
+          if (recordedTime >= t.started_s) {
+            tools[idx].classList.add("reveal");
+            const running = recordedTime < t.finished_s;
+            tools[idx].classList.toggle("is-running", running);
+            if (running) activeToolIdx = idx;
+          }
+        });
+        if (recordedTime >= answerAvailable) ans.classList.add("reveal");
+
+        if (recordedTime < routeEnd) {
+          execPhase.textContent = "Routing & planning…";
+        } else if (activeToolIdx >= 0) {
+          execPhase.textContent = `Running tool ${activeToolIdx + 1} / ${tools.length}: ${c.tool_chain[activeToolIdx].name}`;
+        } else if (recordedTime < answerAvailable) {
+          execPhase.textContent = "Synthesizing grounded answer…";
+        } else {
+          execPhase.textContent = `Completed · ${answerPhase}`;
+        }
+      } else {
+        const count = elapsed < 120 ? 0 : Math.min(steps.length, Math.floor((elapsed - 120) / 600) + 1);
+        for (let i = 0; i < count; i++) steps[i].classList.add("reveal");
+        execPhase.textContent = count === steps.length ? `Completed · ${answerPhase}` : count > 1 ? `Tool ${count - 1} / ${tools.length}` : "Routing & planning…";
+      }
+      updateTimeline(progress, true);
       if (elapsed >= duration) { finish(); return; }
       raf = requestAnimationFrame(tick);
     };
@@ -385,7 +507,8 @@ function buildProactive(d) {
 
   const waveform = el("div", "ecg-panel");
   const waveHead = el("div", "ecg-head");
-  waveHead.appendChild(el("span", "ecg-title", "Raw ECG · 5-second excerpt"));
+  const waveTitle = el("span", "ecg-title", "Raw ECG");
+  waveHead.appendChild(waveTitle);
   const waveRange = el("span", "ecg-range");
   waveHead.appendChild(waveRange);
   waveform.appendChild(waveHead);
@@ -403,11 +526,15 @@ function buildProactive(d) {
   plotRow.append(amplitude, plot);
   waveform.appendChild(plotRow);
   const waveAxis = el("div", "ecg-time-axis");
-  for (let i = 0; i <= 5; i++) waveAxis.appendChild(el("span", null, `${i}s`));
+  for (let i = 0; i <= 5; i++) {
+    const tick = el("span");
+    tick.style.left = `${i / 5 * 100}%`;
+    waveAxis.appendChild(tick);
+  }
   waveform.appendChild(waveAxis);
   const waveMeta = el("div", "ecg-meta");
   waveform.appendChild(waveMeta);
-  waveform.appendChild(el("p", "ecg-caption", "Each frame shows the first 5 seconds of one 10-second analysis window. Frames are separate excerpts, not a continuous ECG sweep."));
+  waveform.appendChild(el("p", "ecg-caption", "Each frame shows the complete selected analysis window. Samples come directly from the recording, without filtering or smoothing. Frames are separate windows, not a continuous ECG sweep."));
   host.appendChild(waveform);
 
   const evidence = el("div", "mon-evidence");
@@ -597,9 +724,9 @@ function buildProactive(d) {
       let startPath = true;
       samples.forEach((value, i) => {
         if (!finite(value)) { startPath = true; return; }
-        const x = i / (samples.length - 1) * 1000;
+        const x = i / samples.length * 1000;
         const y = 180 - (value - low) / (high - low) * 180;
-        commands.push(`${startPath ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`);
+        commands.push(`${startPath ? "M" : "L"}${x},${y.toFixed(2)}`);
         startPath = false;
       });
       wavePath.setAttribute("d", commands.join(" "));
@@ -607,14 +734,17 @@ function buildProactive(d) {
       lower.textContent = low.toFixed(2);
       const start = finite(signal.start_s) ? signal.start_s : w.t;
       const signalDuration = samples.length / signal.fs;
-      waveRange.textContent = `${time(start)}–${time(start + signalDuration)}`;
-      waveMeta.textContent = `${signal.fs} Hz preview · ${signal.unit || "amplitude units"} · amplitude auto-scaled per window`;
-      [...waveAxis.children].forEach((label, i) => { label.textContent = `${(signalDuration * i / 5).toFixed(0)}s`; });
+      waveTitle.textContent = `Raw ECG · ${signalDuration}s analysis window`;
+      waveRange.textContent = `${start}–${start + signalDuration}s`;
+      waveMeta.textContent = `Raw samples · ${signal.fs} Hz display · ${signal.unit || "amplitude units"} · amplitude auto-scaled per window`;
+      [...waveAxis.children].forEach((label, i) => { label.textContent = `${(start + signalDuration * i / 5).toFixed(0)}s`; });
     } else {
       upper.textContent = "—";
       lower.textContent = "—";
+      waveTitle.textContent = "Raw ECG";
       waveRange.textContent = "No exported excerpt";
       waveMeta.textContent = "Only recorded values are shown; missing values appear as —.";
+      [...waveAxis.children].forEach((label) => { label.textContent = ""; });
     }
     if (!reducedMotion && waveform.animate) waveform.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: 160 });
   }
