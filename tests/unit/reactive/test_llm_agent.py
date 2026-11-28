@@ -121,3 +121,53 @@ def test_build_answer_system_prompt_requires_confirmatory_rhythm_evidence(
     assert "`rhythm_screen` differ" in prompt
     assert "RR-CoV deltas under 0.10" in prompt
     assert "if categorical fields are unchanged, answer \"No\"" in prompt
+
+
+def test_wesad_evidence_exception_overrides_forced_labels_and_feature_guessing() -> None:
+    prompt = llm_agent.build_answer_system_prompt(
+        "For this WESAD window, is the labelled state baseline, stress, amusement, or meditation?",
+    )
+
+    assert "take precedence over every answer-format" in prompt
+    assert "write `insufficient_evidence` on the first line" in prompt
+    assert "`protocol_label` is a dataset protocol annotation" in prompt
+    assert "describe any differing model prediction separately as an estimate" in prompt
+    assert "Describe it as a model estimate" in prompt
+    assert "active subject was excluded from training" in prompt
+    assert "tb6 stress_presence, tb7-8 stress_ratio/duration, tb9 dominant_stress_state" in prompt
+    assert "Do not infer stress or baseline from these values alone" in prompt
+    assert "resting/personal baseline unless" in prompt
+    assert "different estimators, not a shared" in prompt
+    assert "only fall back to" not in prompt
+
+
+def test_wesad_raw_statistics_can_stream_insufficient_evidence_with_four_allowed_labels() -> None:
+    from agent.llm import LLMProfile, LLMStreamEvent
+    from agent.schemas import IntentType, Plan, ToolResult
+
+    class Service:
+        messages = None
+
+        def stream(self, *, profile, messages):
+            self.messages = messages
+            yield LLMStreamEvent(delta="insufficient_evidence\nNo protocol label or usable classifier result was provided.")
+
+    service = Service()
+    agent = llm_agent.LLMAgent(
+        llm_service=service,
+        profile=LLMProfile("agent", "k", "https://example.com/v1", "demo-model", 0.0, 64),
+    )
+    plan = Plan(intent=IntentType.STATUS_QUERY, reasoning="Use the available raw window.", steps=[])
+    data = {"dataset": "wesad", "data": {"chest_ecg": {"mean_bpm": 80.2}, "eda": {"mean": 4.3774}}}
+    result = ToolResult(step_id=1, tool_name="analyze_wesad_window_signal", success=True, data=data)
+    events = list(agent.generate_answer(
+        user_query='For this WESAD window, choose baseline, stress, amusement, or meditation. Allowed answer labels: ["baseline", "stress", "amusement", "meditation"]',
+        plan=plan, tool_results=[result],
+    ))
+
+    assert "".join(event.delta or "" for event in events).splitlines()[0] == "insufficient_evidence"
+    assert "WESAD evidence exception" in service.messages[0]["content"]
+    assert "Allowed answer labels" in service.messages[1]["content"]
+    assert '"mean_bpm": 80.2' in service.messages[1]["content"]
+    assert '"protocol_label"' not in service.messages[1]["content"]
+    assert result.data == data

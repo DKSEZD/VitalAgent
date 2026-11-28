@@ -484,3 +484,61 @@ def test_reactive_pipeline_loads_proactive_context_path_without_extra_patient_ar
         assert tool_results[1]["data"]["patient_id"] == "01182"
     finally:
         proactive_tools._CONTEXTS.clear()
+
+
+def test_previous_clean_locator_reaches_internal_comparison(monkeypatch) -> None:
+    captured = {}
+
+    def compare(**kwargs):
+        captured.update(kwargs)
+        return {"success": True, "data": {}, "metadata": {}, "error": ""}
+
+    monkeypatch.setattr("agent.reactive.pipeline.compare_with_previous_window", compare)
+    agent_input = AgentInput(
+        question_id="previous-clean", question="Is my heart rate higher than in the previous window?",
+        window_locator=WindowLocator("ppg_dalia", "S7", 100.0, 160.0),
+        previous_window_locator=WindowLocator("ppg_dalia", "S7", 70.0, 130.0),
+    )
+    context = ReactivePipeline._active_context_from_agent_input(agent_input)
+    pipeline = ReactivePipeline.__new__(ReactivePipeline)
+    pipeline.verbose = False
+    result = pipeline._previous_window_comparison_result(results=[], active_context=context)
+    assert result.success is True
+    assert captured["previous_window_locator"] == {
+        "dataset": "ppg_dalia", "patient_id": "S7", "recording_id": None,
+        "window_start_s": 70.0, "window_end_s": 130.0,
+    }
+
+
+def test_previous_window_result_is_not_reused_as_current_data(monkeypatch) -> None:
+    from agent.reactive import previous_window_compare as temporal
+    from agent.schemas import ToolResult
+
+    calls = []
+
+    def analyzer(dataset, patient_id, start_s, end_s):
+        calls.append((start_s, end_s))
+        return {"success": True, "data": {
+            "window": {"start_s": start_s, "end_s": end_s},
+            "bvp_pulse": {"mean_pulse_rate_bpm": 62.0 if start_s == 100.0 else 61.0},
+        }}
+
+    monkeypatch.setitem(temporal.DISPATCHERS, "ppg_dalia", analyzer)
+    results = [
+        ToolResult(step_id=index, tool_name="analyze_ppg_dalia_window_signal", success=True,
+                   data={"data": {"window": {"start_s": start, "end_s": end},
+                                  "bvp_pulse": {"mean_pulse_rate_bpm": rate}}})
+        for index, (start, end, rate) in enumerate([(100.0, 160.0, 62.0), (70.0, 130.0, 61.0)], 1)
+    ]
+    context = {
+        "dataset": "ppg_dalia", "patient_id": "S7", "window_start_s": 100.0, "window_end_s": 160.0,
+        "previous_window_locator": {"window_start_s": 70.0, "window_end_s": 130.0},
+    }
+    pipeline = ReactivePipeline.__new__(ReactivePipeline)
+    pipeline.verbose = False
+    result = pipeline._previous_window_comparison_result(results=results, active_context=context)
+    assert result.success is True
+    assert calls == [(100.0, 160.0), (70.0, 130.0)]
+    change = result.data["data"]["heart_rate_change_interpretation"]
+    assert change["current_bpm"] == 62.0 and change["previous_bpm"] == 61.0
+    assert change["delta_bpm"] == 1.0

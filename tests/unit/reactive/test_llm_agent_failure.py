@@ -44,3 +44,23 @@ def test_generate_failure_response_preserves_allowed_yes_no_first_line() -> None
     assert "first line MUST be exactly one of those labels" in service.messages[0]["content"]
     assert "Allowed answer labels" in service.messages[1]["content"]
     assert "Do not start the answer with" in service.messages[1]["content"]
+
+
+def test_wesad_failure_response_can_decline_forced_protocol_labels() -> None:
+    service = FakeLLMService("insufficient_evidence\nThe classifier failed its leakage guard.")
+    agent = LLMAgent(
+        llm_service=service,
+        profile=LLMProfile("agent", "k", "https://example.com/v1", "demo-model", 0.0, 64),
+    )
+    plan = Plan(intent=IntentType.STATUS_QUERY, reasoning="test", steps=[])
+
+    response, _ = agent.generate_failure_response(
+        user_query="For this WESAD window, is the protocol state baseline, stress, amusement, or meditation?",
+        plans=[plan], issues=["The classifier failed its leakage guard."],
+        answer_set=["baseline", "stress", "amusement", "meditation"],
+    )
+
+    assert response.answer.splitlines()[0] == "insufficient_evidence"
+    assert "WESAD evidence exception" in service.messages[0]["content"]
+    assert "Follow the WESAD evidence exception" in service.messages[1]["content"]
+    assert "Allowed answer labels" in service.messages[1]["content"]

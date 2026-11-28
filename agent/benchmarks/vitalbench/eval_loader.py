@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, fields
 from pathlib import Path
 import re
@@ -44,6 +45,8 @@ class AgentInput:
     question: str
     window_locator: WindowLocator
     answer_set: Optional[list[str]] = None
+    # Source timing only, for benchmarks whose previous clean window overlaps or skips time.
+    previous_window_locator: Optional[WindowLocator] = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,7 @@ def load_qa_jsonl(path: str | Path) -> Iterator[QASample]:
     if not path.exists():
         raise FileNotFoundError(f"QA JSONL not found: {path}")
 
+    previous_locators: dict[str, WindowLocator] | None = None
     with path.open(encoding="utf-8") as f:
         for line_num, line in enumerate(f, start=1):
             line = line.strip()
@@ -150,14 +154,51 @@ def load_qa_jsonl(path: str | Path) -> Iterator[QASample]:
                 )
 
             try:
-                yield _split_row(row)
+                previous_locator = None
+                if row.get("dataset") == "ppg_dalia" and row.get("time_scope") == "previous_window_comparison":
+                    if previous_locators is None:
+                        previous_locators = _load_previous_clean_locators(path.with_name("states.jsonl"))
+                    previous_locator = previous_locators.get(str(row.get("source_state_id") or ""))
+                yield _split_row(row, previous_window_locator=previous_locator)
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError(
                     f"Failed to parse row at {path}:{line_num}: {exc}"
                 ) from exc
 
 
-def _split_row(row: dict[str, Any]) -> QASample:
+def _load_previous_clean_locators(path: Path) -> dict[str, WindowLocator]:
+    """Project source timing without exposing analytical state or reference values."""
+    locators: dict[str, WindowLocator] = {}
+    if not path.exists():
+        return locators
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            state = json.loads(line)
+            if state.get("dataset") != "ppg_dalia":
+                continue
+            metadata = state.get("metadata") or {}
+            previous_start = metadata.get("previous_clean_window_start_s")
+            if previous_start is None:
+                continue
+            previous_start = float(previous_start)
+            duration = float(state["window_duration_s"])
+            current_start = float(state["window_start_s"])
+            if not all(math.isfinite(value) for value in (previous_start, duration, current_start)) or previous_start < 0 or duration <= 0 or previous_start >= current_start:
+                raise ValueError(f"Invalid previous clean window timing for {state.get('state_id')!r}")
+
+            locators[str(state["state_id"])] = WindowLocator(
+                dataset=state["dataset"], patient_id=state["patient_id"],
+                window_start_s=previous_start, window_end_s=previous_start + duration,
+                recording_id=_raw_recording_id(state),
+            )
+    return locators
+
+
+def _split_row(
+    row: dict[str, Any], *, previous_window_locator: WindowLocator | None = None,
+) -> QASample:
     """Project one JSONL row into agent / eval / gt_metadata views."""
 
     window_start_s = row.get("window_start_s")
@@ -187,6 +228,7 @@ def _split_row(row: dict[str, Any]) -> QASample:
         question=row["question"],
         window_locator=locator,
         answer_set=normalized_answer_set,
+        previous_window_locator=previous_window_locator,
     )
 
     eval_spec = EvalSpec(

@@ -174,3 +174,37 @@ def test_previous_window_phrase_matcher_matches_only_previous_window_templates()
                 template.template_id,
                 question,
             )
+
+
+def test_explicit_previous_clean_locator_overrides_adjacent_default(monkeypatch) -> None:
+    calls = []
+
+    def analyzer(dataset, patient_id, start_s, end_s):
+        calls.append((start_s, end_s))
+        return {"success": True, "data": {"bvp_pulse": {"mean_pulse_rate_bpm": 60.0}}}
+
+    monkeypatch.setitem(temporal.DISPATCHERS, "ppg_dalia", analyzer)
+    for previous_start in (70.0, 10.0):
+        calls.clear()
+        result = temporal.compare_with_previous_window(
+            "ppg_dalia", "S7", 100.0, 160.0,
+            current_data={"bvp_pulse": {"mean_pulse_rate_bpm": 62.0}},
+            previous_window_locator={"window_start_s": previous_start, "window_end_s": previous_start + 60},
+        )
+        assert result["success"] is True
+        assert calls == [(previous_start, previous_start + 60)]
+        assert result["data"]["previous_window_locator"]["window_start_s"] == previous_start
+        assert result["data"]["heart_rate_change_interpretation"]["delta_bpm"] == 2.0
+
+
+def test_explicit_previous_locator_rejects_cross_patient_before_analysis(monkeypatch) -> None:
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Invalid source locator must not read signals")
+
+    monkeypatch.setitem(temporal.DISPATCHERS, "ppg_dalia", unexpected)
+    result = temporal.compare_with_previous_window(
+        "ppg_dalia", "S7", 100.0, 160.0,
+        previous_window_locator={"patient_id": "S8", "window_start_s": 70.0, "window_end_s": 130.0},
+    )
+    assert result["success"] is False
+    assert "same dataset and patient" in result["error"]

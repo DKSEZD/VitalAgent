@@ -325,3 +325,34 @@ def _flatten_dict_keys(d: dict) -> list[str]:
         if isinstance(value, dict):
             keys.extend(_flatten_dict_keys(value))
     return keys
+
+
+@pytest.mark.parametrize("previous_start", [465.0, 390.0])
+def test_previous_clean_locator_projects_only_source_timing(tmp_path: Path, previous_start: float) -> None:
+    row = json.loads(SAMPLE_JSONL.splitlines()[0])
+    row.update(time_scope="previous_window_comparison")
+    state = {
+        "state_id": row["source_state_id"], "dataset": "ppg_dalia",
+        "patient_id": row["patient_id"], "window_start_s": row["window_start_s"],
+        "window_duration_s": row["window_duration_s"], "hr_bpm": 9999,
+        "previous_hr_bpm": 8888, "metadata": {
+            "previous_clean_window_start_s": previous_start,
+            "previous_clean_window_state_id": "previous-retained",
+            "protocol_label": "secret-reference",
+        },
+    }
+    (tmp_path / "qa.jsonl").write_text(json.dumps(row) + "\n")
+    (tmp_path / "states.jsonl").write_text(json.dumps(state) + "\n")
+    sample = next(load_qa_jsonl(tmp_path / "qa.jsonl"))
+    locator = sample.agent_input.previous_window_locator
+    assert locator == WindowLocator("ppg_dalia", row["patient_id"], previous_start, previous_start + 30)
+    visible = asdict(sample.agent_input)
+    assert not {"answer", "evidence", "hr_bpm", "previous_hr_bpm", "protocol_label", "metadata", "source_state_id"} & set(_flatten_dict_keys(visible))
+    assert "9999" not in json.dumps(visible) and "8888" not in json.dumps(visible)
+    assert sample.eval_spec.answer == row["answer"]
+
+
+def test_non_previous_question_does_not_read_states(tmp_path: Path) -> None:
+    (tmp_path / "qa.jsonl").write_text(SAMPLE_JSONL)
+    (tmp_path / "states.jsonl").write_text("invalid, unused states")
+    assert all(sample.agent_input.previous_window_locator is None for sample in load_qa_jsonl(tmp_path / "qa.jsonl"))

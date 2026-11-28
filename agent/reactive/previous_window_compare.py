@@ -7,6 +7,7 @@ a previous-window comparison.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 from agent.tools.datasets.icentia11k import analyze_icentia11k_ecg_window_signal
@@ -311,6 +312,26 @@ def needs_previous_window_comparison(question_text: str) -> bool:
     return any(phrase in normalized for phrase in PREVIOUS_WINDOW_PHRASES)
 
 
+def _validate_previous_window_locator(
+    locator: dict[str, Any], *, dataset: str, patient_id: str,
+    recording_id: str | None, start_s: float, end_s: float, offset: int,
+) -> None:
+    if not isinstance(locator, dict):
+        raise ValueError("previous_window_locator must be a locator object.")
+    if canonicalize_dataset_name(str(locator.get("dataset", dataset))) != dataset or str(locator.get("patient_id", patient_id)) != str(patient_id):
+        raise ValueError("Previous window must belong to the same dataset and patient.")
+    if locator.get("recording_id") is not None and str(locator["recording_id"]) != str(recording_id):
+        raise ValueError("Previous window must belong to the same recording.")
+    previous_start = locator.get("window_start_s")
+    previous_end = locator.get("window_end_s")
+    if not all(_is_number(value) and math.isfinite(value) for value in (previous_start, previous_end)):
+        raise ValueError("Previous window requires finite start and end times.")
+    if previous_start < 0 or previous_start >= start_s or previous_end <= previous_start or not math.isclose(previous_end - previous_start, end_s - start_s, rel_tol=0, abs_tol=1e-6):
+        raise ValueError("Previous window must start earlier and have the same positive duration.")
+    if offset != 1:
+        raise ValueError("An explicit previous window locator requires previous_window_offset=1.")
+
+
 def compare_with_previous_window(
     dataset: str,
     patient_id: str,
@@ -319,8 +340,10 @@ def compare_with_previous_window(
     previous_window_offset: int = 1,
     recording_id: str | None = None,
     current_data: dict[str, Any] | None = None,
+    *,
+    previous_window_locator: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare one locator window with the preceding equal-duration window."""
+    """Compare with an explicit previous locator, or the adjacent window by default."""
     dataset = canonicalize_dataset_name(dataset)
     start_s = float(window_start_s)
     end_s = float(window_end_s)
@@ -341,6 +364,18 @@ def compare_with_previous_window(
         )
         return response
 
+    if previous_window_locator is not None:
+        try:
+            # Reject cross-record or malformed source timing before reading raw signals.
+            _validate_previous_window_locator(
+                previous_window_locator, dataset=dataset, patient_id=patient_id,
+                recording_id=recording_id, start_s=start_s, end_s=end_s, offset=offset,
+            )
+        except ValueError as exc:
+            response["success"] = False
+            response["error"] = str(exc)
+            return response
+
     if current_data is None:
         current_result = _run_dispatcher(
             dataset,
@@ -359,8 +394,13 @@ def compare_with_previous_window(
 
     response["data"]["current"] = dict(current_data)
     width = end_s - start_s
-    previous_start = start_s - width * offset
-    previous_end = start_s
+    if previous_window_locator is None:
+        previous_start = start_s - width * offset
+        previous_end = start_s
+    else:
+        previous_start = float(previous_window_locator["window_start_s"])
+        previous_end = float(previous_window_locator["window_end_s"])
+        response["metadata"]["previous_window_source"] = "explicit_locator"
     if previous_start < 0:
         response["data"]["caveats"].append(
             "Previous window range starts before recording origin "

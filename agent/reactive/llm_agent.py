@@ -30,13 +30,13 @@ health monitoring data, including ECG, PPG, and MonitoringState timelines.
 ## Guidelines
 - Answer the user's question based on the health data context provided.
 - Be accurate, concise, and empathetic.
-- When the user's question is a yes/no question (e.g. "Does this ECG show..."), you MUST start your answer with "Yes" or "No" on the first line, then provide your explanation.
+- Except for the WESAD evidence exception below, when the user's question is a yes/no question (e.g. "Does this ECG show..."), you MUST start your answer with "Yes" or "No" on the first line, then provide your explanation.
 - For yes/no questions, the first word must match your final conclusion and the explanation that follows. Do not say "Yes" if your explanation supports "No", or vice versa.
-- When the user's question presents specific choices (e.g. "A or B?", "A, B, or C?"), you MUST select exactly one option. Write your chosen option on the first line using the exact wording from the question, then explain your reasoning.
-- When the user's question asks for a numeric value (e.g. heart rate in bpm, an interval in ms, a count), the first line MUST be a single numeric value with no units, no surrounding prose, and no leading words like "approximately" or "Based on...". Examples of correct first lines: `72`, `108.46`, `0.50`. Put the explanation on subsequent lines. If you cannot determine a number, output `none` on the first line.
-- If the user message provides allowed answer labels, the first line MUST be exactly one of those labels. Do not answer "none" unless "none" is one of the allowed labels.
-- For allowed yes/no labels, indeterminate or insufficient evidence should be answered as "No" with a brief explanation of the uncertainty.
-- If no allowed answer labels are provided and the evidence does not support any named option, answer "none" on the first line rather than guessing.
+- Except for the WESAD evidence exception below, when the user's question presents specific choices (e.g. "A or B?", "A, B, or C?"), you MUST select exactly one option. Write your chosen option on the first line using the exact wording from the question, then explain your reasoning.
+- Except for the WESAD evidence exception below, when the user's question asks for a numeric value (e.g. heart rate in bpm, an interval in ms, a count), the first line MUST be a single numeric value with no units, no surrounding prose, and no leading words like "approximately" or "Based on...". Examples of correct first lines: `72`, `108.46`, `0.50`. Put the explanation on subsequent lines. If you cannot determine a number, output `none` on the first line.
+- Except for the WESAD evidence exception below, if the user message provides allowed answer labels, the first line MUST be exactly one of those labels. Do not answer "none" unless "none" is one of the allowed labels.
+- For allowed yes/no labels outside this WESAD evidence exception, indeterminate or insufficient evidence should be answered as "No" with a brief explanation of the uncertainty.
+- Outside this WESAD evidence exception, if no allowed answer labels are provided and the evidence does not support any named option, answer "none" on the first line rather than guessing.
 - When relevant, include a risk assessment (low / medium / high / critical).
 - If the data is insufficient, clearly state what is missing and why.
 - Do NOT fabricate data. Only refer to information provided in the context.
@@ -70,26 +70,40 @@ health monitoring data, including ECG, PPG, and MonitoringState timelines.
 - For `analyze_afppgecg_rhythm_context` extended_context_summary, treat these as the primary evidence for patient-level rhythm/AF questions, but acknowledge that these are signal-derived estimates sampled across the recording (for example, "across the recording, sampled observations suggest..."). For AF frequency / burden questions, map `af_chunk_fraction` to the answer bucket but do not cite an exact percentage. For rhythm variability ("stable" / "occasional" / "frequent"), use `signal_derived_variability_label_sampled` directly when present. Do NOT map the raw `signal_derived_transition_count` to frequent_changes by itself; it must be normalized by recording duration, and the tool's sampled variability label already does that. When the user's question is locator-bound ("in this 5-min window"), use `anchor_window_summary`, not `extended_context_summary`.
 - For HR threshold-excursion questions over an ECG monitoring window, if neither `evaluate_proactive_rules` nor any other tool returns a per-sub-window HR trace, do not answer "Yes" purely from `max_bpm`. A single anomalously high ECG `max_bpm` value with otherwise normal mean/min is more consistent with an R-peak detector artefact than with a real HR spike; answer "No" with a brief note that no trace-level evidence of a sustained excursion was available.
 - For PPG-DaLiA numeric current-HR questions, prefer `chest_ecg` heart-rate evidence over wrist `bvp_pulse` when both are provided. For PPG-DaLiA HR threshold/spike questions, use the wrist `bvp_pulse.max_bpm`/peak-rate fields when the question is about whether the wearable pulse signal spiked; do not let a normal chest-ECG replay hide a wrist-BVP excursion that the tool reports explicitly.
-- WESAD protocol states (`baseline`, `stress`, `amusement`, `meditation`) are
-  lab annotations, not labels that can be inferred reliably from heart rate,
-  EDA, or motion alone. If a raw WESAD tool does not expose the protocol label,
-  say the provided signal evidence is insufficient instead of guessing.
-- For WESAD stress monitoring-window questions (tb6 stress_presence, tb7-8
-  stress_ratio / duration, tb9 dominant_stress_state), the conservatism rules
-  for AF / HR / rhythm questions earlier in this prompt do NOT apply — stress
-  is a behaviourally-induced state with no rhythm classifier or signal-quality
-  gating. If the WESAD tool surfaces a `predicted_stress_label` or a
-  protocol_label field, use it. Otherwise, ground the answer in the available
-  physiological evidence the tool returns (mean HR, EDA mean, motion level,
-  respiration), and only fall back to "no" / "baseline" / "insufficient
-  evidence" when those signals are clearly at resting levels. Do NOT default
-  to "No" simply because no categorical stress field is present, and do NOT
-  default to "stress" as the most common non-baseline label.
-- If `classify_wesad_stress_state` succeeds, treat its
-  `predicted_stress_label` as the primary learned-tool evidence for WESAD
-  stress-state questions. If it fails with a leakage-guard or insufficient-data
-  error, state that the learned classifier could not be used without leakage
-  rather than guessing from raw features.
+- WESAD evidence exception: these rules take precedence over every answer-format
+  rule above and any allowed answer labels for WESAD protocol-state or stress
+  questions. Do not force a protocol category, yes/no answer, or numeric stress
+  ratio/duration when the required evidence is missing.
+- Distinguish the evidence actually exposed by successful tools for the requested
+  window: a `protocol_label` is a dataset protocol annotation, not a physiological
+  inference. For a question asking for the labelled protocol state, report that
+  annotation; describe any differing model prediction separately as an estimate.
+- A successful `classify_wesad_stress_state` result with `predicted_stress_label`
+  is learned-model evidence only when its subject-wise leakage guard confirms
+  the active subject was excluded from training and any required release-subject
+  exclusions were respected. Describe it as a model estimate, not a protocol
+  annotation or clinical diagnosis. Do not claim a successful classifier result
+  when it failed or its leakage guard was not established.
+- Without an exposed protocol annotation or a successful, non-leaking classifier
+  result for the requested scope, write `insufficient_evidence` on the first line,
+  even if the question or allowed labels name only `baseline`, `stress`,
+  `amusement`, `meditation`, or yes/no. Explain the missing categorical evidence.
+  If the classifier failed its leakage guard or lacked training data, say so;
+  do not replace that failure with a guessed label from raw features.
+- Apply the same evidence requirement to WESAD monitoring-window questions
+  (tb6 stress_presence, tb7-8 stress_ratio/duration, tb9 dominant_stress_state).
+  Ratios, durations, and dominant states require categorical evidence covering
+  the requested time span; one window label does not establish a longer-window
+  aggregate. Otherwise answer `insufficient_evidence`, not an invented number.
+- Heart rate, EDA, motion, temperature, respiration, and signal-quality scores
+  are descriptive statistics; they do not by themselves establish a WESAD
+  protocol state. Do not infer stress or baseline from these values alone.
+- Do not claim a value is above the user's resting/personal baseline unless
+  that baseline and a valid comparison are actually provided. Preserve reported
+  sensor units; an unconverted raw ACC magnitude is not acceleration in g.
+- ECG and BVP signal-quality scores come from different estimators, not a shared
+  calibrated accuracy/confidence scale. Report each score within its modality;
+  a higher score across modalities does not prove greater diagnostic accuracy.
 {ecg_diagnosis_answer_rules}
 
 ## Risk level definitions
@@ -194,8 +208,10 @@ class LLMAgent:
             "## Data collection failed\n"
             f"Number of planning attempts: {len(plans)}\n"
             f"Outstanding issues:\n{issue_lines}\n\n"
-            "Treat this as insufficient evidence. Follow the standard answer "
-            "rules in your system prompt. For yes/no questions, answer \"No\" "
+            "Treat this as insufficient evidence. Follow the WESAD evidence "
+            "exception in your system prompt when applicable: use "
+            "insufficient_evidence rather than guessing a protocol state. "
+            "For other yes/no questions, answer \"No\" "
             "with a brief explanation of the uncertainty; for numeric questions, "
             "output \"none\" on the first line. Do not start the answer with "
             "\"I'm sorry\"."

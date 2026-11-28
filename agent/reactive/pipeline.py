@@ -372,6 +372,15 @@ class ReactivePipeline:
             dataset=str(context["dataset"]),
             results=results,
         )
+        if current_data is not None:
+            current_window = current_data.get("window")
+            # A later tool call may have analyzed the previous window instead.
+            if current_window is not None and (
+                not isinstance(current_window, dict)
+                or current_window.get("start_s") != float(context["window_start_s"])
+                or current_window.get("end_s") != float(context["window_end_s"])
+            ):
+                current_data = None
         raw = compare_with_previous_window(
             dataset=str(context["dataset"]),
             patient_id=str(context["patient_id"]),
@@ -383,6 +392,7 @@ class ReactivePipeline:
                 else None
             ),
             current_data=current_data,
+            previous_window_locator=context.get("previous_window_locator"),
         )
         return ToolResult(
             step_id=step_id,
@@ -514,6 +524,14 @@ class ReactivePipeline:
         answer_set = getattr(agent_input, "answer_set", None)
         if answer_set:
             context["answer_set"] = list(answer_set)
+        previous = getattr(agent_input, "previous_window_locator", None)
+        if previous is not None:
+            context["previous_window_locator"] = {
+                "dataset": previous.dataset, "patient_id": previous.patient_id,
+                "recording_id": previous.recording_id,
+                "window_start_s": previous.window_start_s,
+                "window_end_s": previous.window_end_s,
+            }
         return context
 
     @staticmethod
